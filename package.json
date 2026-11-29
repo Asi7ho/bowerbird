@@ -2,6 +2,7 @@
   "devDependencies": {
     "@types/node": "^24.19.2",
     "@types/three": "^0.180.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "bowerbird-plugin-api": "file:./plugin-api",
     "electron": "^45.2.1",
     "esbuild": "^0.28.2",
@@ -25,6 +26,7 @@
     "typecheck:plugins": "tsc -p tsconfig.plugins.json",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
+    "test:coverage": "vitest run tests/unit --coverage",
     "test:e2e": "node tests/e2e/run.mjs",
     "cli": "node cli/bowerbird.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit && npm run typecheck:plugins"
