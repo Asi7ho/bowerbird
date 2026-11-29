@@ -411,13 +411,22 @@ export function onKeyDown(e: KeyboardEvent): void {
     // if it is open, so one Esc returns to a clean board.
     return;
   }
+  if (key === "Tab") {
+    // Tab keeps its normal focus job: the board is hidden
+    // while presenting, so its elements are skipped and
+    // Tab reaches this view's own Prev/Next buttons. Stop
+    // it here so the board handler never cycles hidden
+    // cards — but do not preventDefault, or focus would
+    // never move at all.
+    e.stopPropagation();
+    return;
+  }
   // Board editing keys, blocked while the board is hidden:
-  // Tab would step through hidden board elements, Delete
-  // would delete a hidden card, tools and zoom would act
-  // on a canvas you cannot see. ? and H pass through.
+  // Delete would delete a hidden card, tools and zoom would
+  // act on a canvas you cannot see. ? and H pass through.
   const lower = key.toLowerCase();
   if (
-    key === "Tab" || key === "Delete" || key === "Backspace" ||
+    key === "Delete" || key === "Backspace" ||
     (!ctrl && (lower === "v" || lower === "p" || lower === "a" || key === "+" || key === "-" || key === "=" || key === "0")) ||
     (ctrl && (lower === "g" || lower === "u"))
   ) {
@@ -452,6 +461,9 @@ export function buildView(container: HTMLElement): void {
   controls.className = "pres-controls";
   const counter = document.createElement("span");
   counter.className = "pres-counter";
+  // The slide number is announced as it changes, so a
+  // keyboard user hears where they are in the deck.
+  counter.setAttribute("aria-live", "polite");
   const hint = document.createElement("span");
   hint.className = "pres-hint";
   hint.textContent = "← → to move · Esc to exit";
