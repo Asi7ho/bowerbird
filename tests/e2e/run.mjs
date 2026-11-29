@@ -4376,6 +4376,12 @@ async function main() {
     return;
   }
   fs.rmSync(tmp, { recursive: true, force: true });
+  // A lingering handle (an xdg-email spawn, say) must not
+  // hang the job until the CI timeout: once the run is
+  // done, exit. The timer is unref'd, so a clean run still
+  // exits at once; it only fires when something lingers.
+  const watchdog = setTimeout(() => process.exit(0), 5000);
+  watchdog.unref();
 }
 
 main().catch((error) => {
