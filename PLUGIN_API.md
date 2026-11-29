@@ -40,7 +40,7 @@ my-plugin/
 - `id` is unique, lowercase, letters, digits and `-` only. It names the plugin in board JSON, in storage and in the UI.
 - `apiVersion` is `"2"`. A plugin written for API 1 does not load.
 - `permissions` gates the API object. A method that needs a permission the manifest did not declare throws. `board:read` is always allowed; everything else must be declared.
-- `required` (optional) marks a plugin that cannot be disabled. Only the board and the Settings window use it. Do not mark an ordinary plugin required.
+- `required` (optional) marks a plugin that cannot be disabled. Four core plugins use it: the board, the Settings window, the drawing tools and the command palette. Do not mark an ordinary plugin required.
 - `contributions` is a summary for Settings. The code in `main.ts` is what actually registers each contribution. If the two disagree, the registered contributions win. One exception: a card contribution may carry `"frame": true`, which the core reads from the manifest — a frame card is a container, not content, so when its plugin is disabled the frame hides instead of showing a placeholder, and re-enabling the plugin brings it back.
 
 ## TypeScript, compiled in the app
@@ -132,4 +132,4 @@ Use the core tokens, not hard-coded copies: SF type, ink `#1D1D1F`, grey `#6e6e7
 
 ## Bundled and first-party plugins
 
-Plugins in `plugins/` ship inside the app and use exactly this API, no backdoors. See `plugins/README.md`. The built-in UI in `src/ui/` is built on the same API, loaded the same way, under a manifest with the same permissions — the only difference is loading. See `ARCHITECTURE.md`.
+Plugins in `plugins/` ship inside the app and use exactly this API, no backdoors. See `plugins/README.md`. The built-in UI in `src/ui/` is built on the same API, under a manifest with the same permissions — but it runs trusted: the host marks it first-party, which lets it dispatch on behalf of the user and the core and emit core events, where a third-party plugin can only affect its own registrations. See `ARCHITECTURE.md`.

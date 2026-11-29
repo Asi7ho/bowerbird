@@ -53,6 +53,7 @@ Or push a version tag (`v0.2.2`) and the release workflow builds all three and a
 
 - `PLUGIN_API.md` — how to write a plugin.
 - `ARCHITECTURE.md` — core as API, all GUI as plugins.
+- `BOWERBIRD_SPEC.md` — the board file format: what a board looks like on disk.
 - `plugins/README.md` — the bundled plugins.
 
 ## Layout
