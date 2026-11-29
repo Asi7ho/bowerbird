@@ -3590,6 +3590,11 @@ async function main() {
       await page.click('#draw-picker button[data-draw="pencil"]');
       await page.keyboard.press("p");
       assert.equal(await page.evaluate(toolOf), "pencil", "P must not switch the pencil back to the pen");
+      // The active tool is announced, not just styled: the
+      // tool buttons carry aria-pressed with the same state
+      // as the active class.
+      assert.equal(await page.evaluate(() => document.getElementById("tool-draw")?.getAttribute("aria-pressed")), "true");
+      assert.equal(await page.evaluate(() => document.getElementById("tool-select")?.getAttribute("aria-pressed")), "false");
       // R is the one geometry shortcut: it activates the
       // shape last chosen, not always the rectangle. A
       // triangle stays a triangle through R, and R remembers
