@@ -1229,8 +1229,13 @@ export function attachWindowListeners(): void {
       // a panel — so Tab keeps its normal job of moving between
       // controls. Without this, Tab could never reach the
       // toolbar, the panels toggle or the title bar at all.
+      // The same holds for a card's own controls: a link
+      // anchor, the audio play button or the seek slider.
+      // Tab from one of those must move to the next control,
+      // not cycle the selection — cycling re-renders the
+      // board and drops focus to the body.
       // Tab only cycles cards when focus is on the board itself.
-      if (active && (active.tagName === "BUTTON" || active.closest("#toolbar, #title-bar, #plugin-panels"))) return;
+      if (active && (active.tagName === "BUTTON" || active.closest("#toolbar, #title-bar, #plugin-panels, #cards"))) return;
       e.preventDefault();
       navigateElements(e.shiftKey ? -1 : 1);
       return;
