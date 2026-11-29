@@ -85,6 +85,18 @@ export function activate(api: PluginContext): void {
   bar.querySelector<HTMLButtonElement>("#btn-undo")?.addEventListener("click", () => { api.board.undo(); });
   bar.querySelector<HTMLButtonElement>("#btn-redo")?.addEventListener("click", () => { api.board.redo(); });
 
+  // Undo and Redo are disabled when there is nothing to
+  // undo or redo: a button that does nothing reads as
+  // broken. Synced on every board save and at startup.
+  const undoBtn = bar.querySelector<HTMLButtonElement>("#btn-undo");
+  const redoBtn = bar.querySelector<HTMLButtonElement>("#btn-redo");
+  const syncUndoRedo = () => {
+    if (undoBtn) undoBtn.disabled = !api.board.canUndo();
+    if (redoBtn) redoBtn.disabled = !api.board.canRedo();
+  };
+  api.events.on("board", syncUndoRedo);
+  syncUndoRedo();
+
   // Whether the board file holds the latest content, as live
   // state next to the name. The core drives it through the
   // saving / saved / save-failed events.
