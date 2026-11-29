@@ -280,10 +280,12 @@ export function createExport(deps: ExportDeps): {
     for (const id of plugins) {
       addDirToZip(zip, path.join(pluginsRoot, id), `plugins/${deps.sanitise(id)}/`);
     }
-    // App state: settings, which plugins are enabled,
-    // per-plugin storage, and secure storage (the API keys).
-    // These are the user's own data; the ZIP is theirs.
-    for (const name of ["settings.json", "plugins.json", "plugin-storage.json", "secure-storage.json"]) {
+    // App state: settings, which plugins are enabled, and
+    // per-plugin storage. These are the user's own data; the
+    // ZIP is theirs. Secure storage is left out on purpose:
+    // the key belongs to this machine's secure store, not to
+    // a board file, so an export must carry no key material.
+    for (const name of ["settings.json", "plugins.json", "plugin-storage.json"]) {
       const file = path.join(deps.userDataDir(), name);
       if (fs.existsSync(file)) {
         try {
@@ -383,8 +385,11 @@ export function createExport(deps: ExportDeps): {
       fs.mkdirSync(path.dirname(joinInside(dest, rel)), { recursive: true });
       fs.writeFileSync(joinInside(dest, rel), await entry.async("nodebuffer"));
     }
-    // App state files, restored as they were.
-    for (const stateName of ["settings.json", "plugins.json", "plugin-storage.json", "secure-storage.json"]) {
+    // App state files, restored as they were. Secure storage
+    // is never restored, even from an older export that
+    // carries it: the key belongs to this machine's secure
+    // store, not to a board file.
+    for (const stateName of ["settings.json", "plugins.json", "plugin-storage.json"]) {
       const file = zip.file(stateName);
       if (!file) continue;
       try {
