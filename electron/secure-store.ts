@@ -28,6 +28,21 @@ export interface SecureBackend {
 export const SECURE_STORE_UNAVAILABLE =
   "No secure store is available on this computer, so the key was not saved.";
 
+// A caller-supplied key must never flow through a plain
+// property read or write: obj["__proto__"] sets or reads the
+// prototype instead of an own property, so the value is
+// silently lost on save — and with "__proto__" as a plugin id
+// the bucket IS Object.prototype, so a set pollutes it for
+// every object in the process. Read own properties only,
+// write with defineProperty.
+export function ownValue<T>(obj: Record<string, T> | undefined | null, key: string): T | undefined {
+  if (!obj || typeof obj !== "object") return undefined;
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+export function setOwnValue(obj: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
 export function loadSecureStore(filePath: string): SecureStore {
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -68,9 +83,10 @@ export async function readSecureValue(
   pluginId: string,
   key: string,
 ): Promise<string | null> {
-  const per = store[pluginId];
-  if (!per || typeof per !== "object" || !per[key]) return null;
-  const entry = per[key];
+  const per = ownValue(store, pluginId);
+  if (!per || typeof per !== "object") return null;
+  const entry = ownValue(per, key);
+  if (!entry) return null;
   if (!entry.encrypted) return entry.value ?? null;
   try {
     return await backend.decryptString(Buffer.from(entry.value, "base64"));
@@ -100,15 +116,15 @@ export async function writeSecureValue(
   if (!(await backend.isEncryptionAvailable())) {
     throw new Error(SECURE_STORE_UNAVAILABLE);
   }
-  let per = store[pluginId];
+  let per = ownValue(store, pluginId);
   if (!per || typeof per !== "object") {
     per = {};
-    store[pluginId] = per;
+    setOwnValue(store, pluginId, per);
   }
-  per[key] = {
+  setOwnValue(per, key, {
     encrypted: true,
     value: (await backend.encryptString(String(value))).toString("base64"),
-  };
+  });
   return true;
 }
 

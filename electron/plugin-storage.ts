@@ -18,6 +18,7 @@ import {
 } from "./secure-store";
 
 export type { SecureEntry, SecureStore } from "./secure-store";
+export { ownValue, setOwnValue } from "./secure-store";
 
 // A single stored value is capped so one plugin cannot
 // grow plugin-storage.json without bound: a chat history

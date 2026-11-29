@@ -1226,6 +1226,22 @@ async function main() {
       assert.equal(smallIdx, true);
     });
 
+    await check("a __proto__ storage key round-trips instead of vanishing", async () => {
+      // A "__proto__" key used to set the bucket's prototype
+      // instead of an own property, so the value never survived
+      // a save — and as a plugin id it wrote onto
+      // Object.prototype. Both must now store and read back,
+      // with nothing leaking onto the prototype.
+      await page.evaluate(() => window.bowerbird.pluginStorageSet("proto-test", "__proto__", { polluted: "yes" }));
+      assert.deepEqual(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "__proto__")), { polluted: "yes" });
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "polluted")), null);
+      await page.evaluate(() => window.bowerbird.pluginStorageSet("__proto__", "k", "v"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("__proto__", "k")), "v");
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "k")), null);
+      await page.evaluate(() => window.bowerbird.pluginStorageDelete("proto-test", "__proto__"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "__proto__")), null);
+    });
+
     await check("a mailto link cannot add cc or bcc recipients", async () => {
       // Only the feedback address, with only subject + body,
       // may open a compose window: a plugin must not be able

@@ -24,7 +24,7 @@ import { fetchPublic, isPrivateHost, linkHref, metaContent, readCappedText, reso
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
-import { MAX_PLUGIN_STORAGE_VALUE_BYTES, loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, writeSecureValue } from "./plugin-storage";
+import { MAX_PLUGIN_STORAGE_VALUE_BYTES, loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, ownValue, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, setOwnValue, writeSecureValue } from "./plugin-storage";
 // The plugin TypeScript transpiler, bundled into electron-dist at
 // build time (scripts/bundle-sucrase.mjs). The packaged app ships
 // no node_modules, so the transpiler is a file inside electron-dist.
@@ -1831,22 +1831,22 @@ function registerIpc(): void {
   });
   ipcMain.handle("bowerbird:plugin-storage-get", (_event, pluginId: string, key: string) => {
     const data = loadPluginStorage();
-    const per = data[pluginId];
-    return per && typeof per === "object" ? (per[key] ?? null) : null;
+    const per = ownValue(data, pluginId);
+    return per && typeof per === "object" ? (ownValue(per, key) ?? null) : null;
   });
   ipcMain.handle("bowerbird:plugin-storage-set", (_event, pluginId: string, key: string, value: unknown) => {
     if (Buffer.byteLength(JSON.stringify(value) ?? "", "utf8") > MAX_PLUGIN_STORAGE_VALUE_BYTES) {
       throw new Error("plugin storage value exceeds 1 MB");
     }
     const data = loadPluginStorage();
-    let per = data[pluginId];
-    if (!per || typeof per !== "object") { per = {}; data[pluginId] = per; }
-    per[key] = value;
+    let per = ownValue(data, pluginId);
+    if (!per || typeof per !== "object") { per = {}; setOwnValue(data, pluginId, per); }
+    setOwnValue(per, key, value);
     savePluginStorage(data);
   });
   ipcMain.handle("bowerbird:plugin-storage-delete", (_event, pluginId: string, key: string) => {
     const data = loadPluginStorage();
-    const per = data[pluginId];
+    const per = ownValue(data, pluginId);
     if (per && typeof per === "object") {
       delete per[key];
       savePluginStorage(data);
@@ -1870,7 +1870,7 @@ function registerIpc(): void {
   ipcMain.handle("bowerbird:secure-storage-delete", (_event, pluginId: string, key: string) => {
     if (pluginId === "ai" && key === "apiKey") throw new Error("the AI key is managed through ai-set-key");
     const data = loadSecureStorage();
-    const per = data[pluginId];
+    const per = ownValue(data, pluginId);
     if (per && typeof per === "object") {
       delete per[key];
       saveSecureStorage(data);
