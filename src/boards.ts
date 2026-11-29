@@ -389,7 +389,17 @@ export async function switchToBoard(ctx: BootContext, name: string, preserveUndo
   }
 }
 
+// A restore in flight: a double-click on an armed restore
+// button fires two restore calls, and two concurrent
+// restores load the board twice and interleave the
+// main-process file restore. The second call is refused
+// while one is running; a restore after the first settles
+// runs as normal.
+let restoreBoardBackupInFlight = false;
+
 export async function restoreBoardBackup(ctx: BootContext, name: string): Promise<boolean> {
+  if (restoreBoardBackupInFlight) return false;
+  restoreBoardBackupInFlight = true;
   try {
     const loaded = await api.restoreBackup(name);
     await loadBoardFromJson(ctx, loaded.json, loaded.board_dir);
@@ -398,6 +408,8 @@ export async function restoreBoardBackup(ctx: BootContext, name: string): Promis
   } catch (e) {
     ctx.toast(`Could not restore backup: ${String(e)}`);
     return false;
+  } finally {
+    restoreBoardBackupInFlight = false;
   }
 }
 
