@@ -18,7 +18,10 @@ interface Provider {
   defaultModel: string;
 }
 
-const PROVIDERS: Provider[] = [
+// The main process allowlists these bases in
+// electron/ai-allowlist.ts — keep the two in sync;
+// tests/unit/ai-allowlist.test.ts checks it.
+export const PROVIDERS: Provider[] = [
   { id: "openai", label: "OpenAI", base: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini" },
   { id: "ollama", label: "Ollama Cloud", base: "https://ollama.com/v1", defaultModel: "gpt-oss:120b" },
   // The rest all speak OpenAI-compatible chat completions with a
