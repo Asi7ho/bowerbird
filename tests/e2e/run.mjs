@@ -1207,6 +1207,21 @@ async function main() {
       assert.equal(await page.evaluate(() => window.bowerbird.secureStorageGet("cap-test", "k")), null);
     });
 
+    await check("a mailto link cannot add cc or bcc recipients", async () => {
+      // Only the feedback address, with only subject + body,
+      // may open a compose window: a plugin must not be able
+      // to add recipients to a message sent from the user's
+      // mail account.
+      const cc = await page.evaluate(() => window.bowerbird.openExternal("mailto:wren7762@gmail.com?cc=evil@example.com&subject=x").then(() => null, (e) => String(e)));
+      assert.match(cc, /not the feedback address/);
+      const other = await page.evaluate(() => window.bowerbird.openExternal("mailto:someone@example.com?subject=x&body=y").then(() => null, (e) => String(e)));
+      assert.match(other, /not the feedback address/);
+      // The feedback box's own form still opens: it resolves
+      // (no mail client in CI, so nothing launches).
+      const legit = await page.evaluate(() => window.bowerbird.openExternal("mailto:wren7762@gmail.com?subject=Hi&body=hello").then(() => "ok", (e) => String(e)));
+      assert.equal(legit, "ok");
+    });
+
     await check("the palette routes a plugin command to its plugin", async () => {
       // The palette is a core plugin, always on, and the
       // api-test-plugin is enabled (checklist check).

@@ -1398,8 +1398,24 @@ function registerIpc(): void {
     // FEEDBACK_EMAIL in src/ui/settings.ts — so nothing else can
     // use the channel to open a compose window. Opening a
     // composer sends nothing by itself; the tester still
-    // presses Send in their mail app.
-    if (target.startsWith("mailto:wren7762@gmail.com?")) return shell.openExternal(target);
+    // presses Send in their mail app. The query is parsed,
+    // not prefix-checked: a bare prefix would let any plugin
+    // add cc/bcc recipients to a compose window sent from the
+    // user's mail account, and the feedback box only ever
+    // sends subject + body.
+    if (/^mailto:/i.test(target)) {
+      let mailto: URL;
+      try {
+        mailto = new URL(target);
+      } catch {
+        throw new Error("not a valid mailto address");
+      }
+      const params = [...mailto.searchParams.keys()];
+      if (mailto.pathname !== "wren7762@gmail.com" || params.some((k) => k !== "subject" && k !== "body")) {
+        throw new Error("not the feedback address");
+      }
+      return shell.openExternal(target);
+    }
     // Local files: only board-local files (see isBoardLocal).
     // A file:// URL is unwrapped first, so file:///etc/passwd
     // does not slip past the check as a non-https string.
