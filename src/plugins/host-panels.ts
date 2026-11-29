@@ -90,7 +90,39 @@ export function ensureResizeHandle(): void {
   const handle = document.createElement("div");
   handle.className = "panel-resize-handle";
   handle.title = "Drag to resize panels";
+  // A slider, not just a drag target: the dock sits on the
+  // right edge, so Left widens it and Right narrows it.
+  handle.setAttribute("role", "slider");
+  handle.setAttribute("tabindex", "0");
   handle.setAttribute("aria-label", "Resize panels");
+  handle.setAttribute("aria-orientation", "horizontal");
+  handle.setAttribute("aria-valuemin", "200");
+  handle.setAttribute("aria-valuemax", "600");
+  handle.setAttribute("aria-valuenow", String(panelWidth));
+  const applyWidth = (next: number): void => {
+    panelWidth = Math.min(600, Math.max(200, next));
+    if (shell.panelsEl) shell.panelsEl.style.width = `${panelWidth}px`;
+    handle.setAttribute("aria-valuenow", String(panelWidth));
+  };
+  handle.addEventListener("keydown", (e) => {
+    // Arrow keys step 10px, Shift steps 50px; Home and End
+    // jump to the limits.
+    let next: number | null = null;
+    if (e.key === "ArrowLeft") next = panelWidth + (e.shiftKey ? 50 : 10);
+    else if (e.key === "ArrowRight") next = panelWidth - (e.shiftKey ? 50 : 10);
+    else if (e.key === "Home") next = 600;
+    else if (e.key === "End") next = 200;
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    applyWidth(next);
+  });
+  handle.addEventListener("keyup", (e) => {
+    // The width saves when the key is released, like a drag
+    // saving on mouseup.
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+    void deps?.getBridge()?.setPanelWidth(panelWidth);
+  });
   handle.addEventListener("mousedown", (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -98,9 +130,7 @@ export function ensureResizeHandle(): void {
     const startWidth = panelWidth;
     const onMove = (ev: MouseEvent) => {
       // The dock is on the right edge: dragging left widens it.
-      const next = Math.min(600, Math.max(200, startWidth - (ev.clientX - startX)));
-      panelWidth = next;
-      if (shell.panelsEl) shell.panelsEl.style.width = `${next}px`;
+      applyWidth(startWidth - (ev.clientX - startX));
     };
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
@@ -120,6 +150,8 @@ function ensureTabsBar(): void {
   tabsEl.className = "plugin-tabs";
   tabsListEl = document.createElement("div");
   tabsListEl.className = "plugin-tabs-list";
+  tabsListEl.setAttribute("role", "tablist");
+  tabsListEl.setAttribute("aria-label", "Panels");
   const close = document.createElement("button");
   close.className = "plugin-tabs-close";
   close.textContent = "×";
@@ -149,6 +181,7 @@ export function updatePanelDock(): void {
     const active = !p.hidden && key === activePanelKey;
     p.tab.style.display = p.hidden ? "none" : "";
     p.tab.classList.toggle("active", active);
+    p.tab.setAttribute("aria-selected", String(active));
     p.el.style.display = active ? "" : "none";
   }
   if (shell.panelsToggleEl) {
@@ -225,6 +258,9 @@ export function deactivateMissingActivePanel(): void {
 export function applySavedPanelSettings(settings: { panelWidth?: unknown; dockVisible?: unknown }): void {
   if (typeof settings.panelWidth === "number") {
     panelWidth = Math.min(600, Math.max(200, Math.round(settings.panelWidth)));
+    // The handle is created before the saved settings load,
+    // so its slider value starts at the default: sync it.
+    shell.panelsEl?.querySelector(".panel-resize-handle")?.setAttribute("aria-valuenow", String(panelWidth));
   }
   if (typeof settings.dockVisible === "boolean") {
     dockVisible = settings.dockVisible;
@@ -240,6 +276,9 @@ export function registerPanel(pluginId: string, def: PluginPanelDef): void {
   // sits above the active panel and switches between them.
   const wrap = document.createElement("div");
   wrap.className = "plugin-panel";
+  wrap.id = `panel-${pluginId}-${def.id}`;
+  wrap.setAttribute("role", "tabpanel");
+  wrap.setAttribute("aria-label", def.title);
   wrap.dataset.plugin = pluginId;
   wrap.dataset.panel = def.id;
   const body = document.createElement("div");
@@ -248,6 +287,12 @@ export function registerPanel(pluginId: string, def: PluginPanelDef): void {
   shell.panelsEl?.appendChild(wrap);
   const tab = document.createElement("button");
   tab.className = "plugin-tab";
+  // A tab announces which panel is showing, not just
+  // which one looks active: role=tab with aria-selected
+  // synced in updatePanelDock, pointing at its panel.
+  tab.setAttribute("role", "tab");
+  tab.setAttribute("aria-selected", "false");
+  tab.setAttribute("aria-controls", wrap.id);
   // Tabs are icons only: the title stays as the tooltip
   // and aria-label, so the panel is still named on hover
   // and to screen readers, without text in the tab bar.

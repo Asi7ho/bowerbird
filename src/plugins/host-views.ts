@@ -33,6 +33,9 @@ export function renderViewSwitcher(): void {
     const b = document.createElement("button");
     b.textContent = title;
     b.classList.toggle("active", activeView === id);
+    // The switcher is a toggle group, not tabs: the
+    // active view is pressed, the others are not.
+    b.setAttribute("aria-pressed", String(activeView === id));
     b.addEventListener("click", () => setActiveView(id));
     el.appendChild(b);
   };

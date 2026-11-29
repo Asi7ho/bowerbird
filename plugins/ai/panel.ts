@@ -63,6 +63,9 @@ export function renderPanel(api: PluginContext, container: HTMLElement): void {
 
   const status = document.createElement("p");
   status.className = "ai-status";
+  // Progress and errors are announced instead of only
+  // appearing as text: "Thinking…" and failures alike.
+  status.setAttribute("aria-live", "polite");
   container.appendChild(status);
 
   const form = document.createElement("div");

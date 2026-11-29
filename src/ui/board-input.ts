@@ -639,7 +639,13 @@ export function attachBoardListeners(): void {
     const action = btn.dataset.action;
     const it = S.api.board.getItem(id);
     if (!it) return;
-    if (action === "open-link" && "UrlCard" in it.kind) openExternal(it.kind.UrlCard.url);
+    if (action === "open-link" && "UrlCard" in it.kind) {
+      // The anchor carries a real href for keyboard users,
+      // so the click must not navigate the app itself: the
+      // external open owns it.
+      e.preventDefault();
+      openExternal(it.kind.UrlCard.url);
+    }
     if (action === "play-audio" && "Audio" in it.kind) S.api.media.toggleAudio(id, it.kind.Audio.path);
     if (action === "toggle-transcript" && "Audio" in it.kind) {
       // The card's height is the state: taller than the hidden
@@ -663,6 +669,13 @@ export function attachBoardListeners(): void {
       if (isInlineVideo(v.source, v.remote)) S.api.media.playVideo(id);
       else openExternal(v.source);
     }
+  });
+
+  // A middle-click on a link anchor would otherwise open the
+  // URL in a new app window: the anchor carries an href for
+  // keyboard users, so the click path owns opening it.
+  S.cardsEl.addEventListener("auxclick", (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest('a[data-action="open-link"]')) e.preventDefault();
   });
 
     // The waveform and the timeline are both seek controls:
@@ -1190,6 +1203,20 @@ export function attachWindowListeners(): void {
     // and a space started panning. Ctrl/Cmd shortcuts,
     // Escape and Tab still work in inputs.
     if (active && active.tagName === "INPUT" && !ctrl0 && e.key !== "Escape" && e.key !== "Tab") return;
+    // Focus is on a control — a button, a link, a panel
+    // control, a card's own control — so the keys that
+    // activate it are its own: Enter clicks the button,
+    // Space clicks it (and would arm board panning).
+    // Without this, Enter on any focused button ran
+    // create-edit instead of clicking it (a note opened
+    // where a delete should have happened). Only the
+    // activation keys are swallowed: a tool key like V
+    // is not the button's — it must still switch tools
+    // after a panel button was clicked, or the colour
+    // panel's own checks strand the user on the pen.
+    // Ctrl/Cmd shortcuts, Escape and Tab still fall
+    // through, as they do in inputs.
+    if (active && (active.tagName === "BUTTON" || active.tagName === "A" || active.closest("#toolbar, #title-bar, #plugin-panels, #cards")) && !ctrl0 && (e.key === "Enter" || e.key === " ")) return;
     // Focus is on a playing video or audio element: Tab, Space
     // and the arrows are that element's own controls (Tab moves
     // through the video controls, Space toggles play, arrows
@@ -1216,8 +1243,13 @@ export function attachWindowListeners(): void {
       // a panel — so Tab keeps its normal job of moving between
       // controls. Without this, Tab could never reach the
       // toolbar, the panels toggle or the title bar at all.
+      // The same holds for a card's own controls: a link
+      // anchor, the audio play button or the seek slider.
+      // Tab from one of those must move to the next control,
+      // not cycle the selection — cycling re-renders the
+      // board and drops focus to the body.
       // Tab only cycles cards when focus is on the board itself.
-      if (active && (active.tagName === "BUTTON" || active.closest("#toolbar, #title-bar, #plugin-panels"))) return;
+      if (active && (active.tagName === "BUTTON" || active.closest("#toolbar, #title-bar, #plugin-panels, #cards"))) return;
       e.preventDefault();
       navigateElements(e.shiftKey ? -1 : 1);
       return;

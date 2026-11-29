@@ -277,7 +277,14 @@ export function activate(api: PluginContext): void {
 
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
 
-    const setActive = (el: HTMLElement, on: boolean) => el.classList.toggle("active", on);
+    // A tool button is a toggle: the class is the visual
+    // state, aria-pressed is the same state for a screen
+    // reader. The swatches below already pair the two; the
+    // tool buttons did not.
+    const setActive = (el: HTMLElement, on: boolean) => {
+      el.classList.toggle("active", on);
+      el.setAttribute("aria-pressed", String(on));
+    };
 
     // The select button shows the selection mode in use.
     const isSelect = tool === "select";
@@ -356,6 +363,7 @@ export function activate(api: PluginContext): void {
     // The colour swatch shows the pen colour in use.
     colorSwatch.style.setProperty("--swatch-color", penColor);
     colorSwatch.classList.toggle("active", colorBarOpen);
+    colorSwatch.setAttribute("aria-pressed", String(colorBarOpen));
 
     const isShape = isShapeToolId(tool);
     setActive(shapeBtn, isShape);

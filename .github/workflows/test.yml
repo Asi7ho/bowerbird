@@ -48,7 +48,19 @@ jobs:
       - name: Build the production app
         run: npm run build
       - name: End-to-end tests
-        run: xvfb-run -a npm run test:e2e
+        # The link-card check clicks a link, which opens the
+        # machine's browser — and a real browser holds the
+        # display open (and the test process, through stdio
+        # the browser inherits) until the job times out.
+        # A no-op xdg-open first on PATH keeps the click
+        # opening outside the app without ever launching
+        # a browser. (BROWSER alone does not do it: the
+        # runner's xdg-open ignores it.)
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          printf '#!/bin/sh\nexit 0\n' > "$RUNNER_TEMP/fakebin/xdg-open"
+          chmod +x "$RUNNER_TEMP/fakebin/xdg-open"
+          PATH="$RUNNER_TEMP/fakebin:$PATH" xvfb-run -a npm run test:e2e
       - name: Upload failure screenshot
         if: failure()
         uses: actions/upload-artifact@v4

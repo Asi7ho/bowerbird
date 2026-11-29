@@ -18,10 +18,10 @@ export function activate(api: PluginContext): void {
   box = api.ui.getSearchBoxEl();
   if (!box) return;
   box.innerHTML = `
-    <input id="search-input" type="text" placeholder="Search board" aria-label="Search board" autocomplete="off" spellcheck="false" />
+    <input id="search-input" type="text" placeholder="Search board" aria-label="Search board" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" />
     <span id="search-count" aria-live="polite"></span>
     <button id="search-clear" title="Clear search (Esc)" aria-label="Clear search">×</button>
-    <div id="search-results" style="display:none"></div>`;
+    <div id="search-results" role="listbox" aria-label="Search results" style="display:none"></div>`;
   const input = box.querySelector<HTMLInputElement>("#search-input");
   const count = box.querySelector<HTMLElement>("#search-count");
   const clear = box.querySelector<HTMLButtonElement>("#search-clear");

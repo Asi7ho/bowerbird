@@ -73,6 +73,16 @@ export function attachCardInteractions(api: PluginContext, wrap: HTMLElement, it
   // (play button, timeline and wave seek); the card itself
   // still focuses on click and duplicates on drag.
   bindLibAudioControls(api, wrap, item);
+  wrap.addEventListener("keydown", (e) => {
+    // Enter or Space on the card itself — not on a control
+    // inside it, whose own key does its own job — does what
+    // a click does.
+    if (e.target !== wrap) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    e.stopPropagation();
+    focusOnBoard(api, item, mode);
+  });
   wrap.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || isMediaTarget(e.target)) return;
     let moved = false;

@@ -204,13 +204,17 @@ function renderList(): void {
   if (filtered.length === 0) {
     const row = document.createElement("div");
     row.className = "cmd-row cmd-empty";
+    row.setAttribute("role", "presentation");
     row.textContent = "No commands match";
     list.appendChild(row);
+    syncSelection();
     return;
   }
   filtered.forEach((e, i) => {
     const row = document.createElement("div");
     row.className = "cmd-row" + (i === selectedIdx ? " active" : "");
+    row.setAttribute("role", "option");
+    row.id = `cmd-row-${i}`;
     const title = document.createElement("span");
     title.className = "cmd-title";
     title.textContent = e.title;
@@ -229,6 +233,7 @@ function renderList(): void {
       selectedIdx = i;
       for (const sib of list.querySelectorAll(".cmd-row")) sib.classList.remove("active");
       row.classList.add("active");
+      syncSelection();
     });
     row.addEventListener("click", () => runSelected());
     list.appendChild(row);
@@ -236,9 +241,26 @@ function renderList(): void {
   if (extra > 0) {
     const more = document.createElement("div");
     more.className = "cmd-row cmd-empty";
+    more.setAttribute("role", "presentation");
     more.textContent = `…and ${extra} more — keep typing to narrow`;
     list.appendChild(more);
   }
+  syncSelection();
+}
+
+// The list is a listbox and the input its combobox: a screen
+// reader hears which row is active as arrows (or Tab) move it,
+// instead of only seeing the active class change.
+function syncSelection(): void {
+  const list = listEl;
+  const inputEl = input;
+  if (!list || !inputEl) return;
+  const rows = list.querySelectorAll(".cmd-row[role=\"option\"]");
+  rows.forEach((r, i) => {
+    r.setAttribute("aria-selected", String(i === selectedIdx));
+    if (i === selectedIdx) inputEl.setAttribute("aria-activedescendant", r.id);
+  });
+  if (selectedIdx < 0 || rows.length === 0) inputEl.removeAttribute("aria-activedescendant");
 }
 
 function moveSelection(delta: number): void {
@@ -249,6 +271,7 @@ function moveSelection(delta: number): void {
   rows.forEach((r, i) => r.classList.toggle("active", i === selectedIdx));
   const active = rows[selectedIdx];
   if (active) active.scrollIntoView({ block: "nearest" });
+  syncSelection();
 }
 
 function openPalette(): void {
@@ -259,6 +282,7 @@ function openPalette(): void {
   isOpen = true;
   root.style.display = "";
   input.value = "";
+  input.setAttribute("aria-expanded", "true");
   renderList();
   input.focus();
   window.addEventListener("pointerdown", onPointerDown, true);
@@ -268,6 +292,7 @@ function closePalette(): void {
   if (!isOpen) return;
   isOpen = false;
   if (root) root.style.display = "none";
+  input?.setAttribute("aria-expanded", "false");
   window.removeEventListener("pointerdown", onPointerDown, true);
   input?.blur();
 }
@@ -350,6 +375,10 @@ export function initOverlay(container: HTMLElement): void {
   input.type = "text";
   input.placeholder = "Type a command or search\u2026";
   input.setAttribute("aria-label", "Search commands");
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-expanded", "false");
+  input.setAttribute("aria-controls", "cmd-list");
+  input.setAttribute("aria-autocomplete", "list");
   input.autocomplete = "off";
   input.spellcheck = false;
   input.addEventListener("input", () => {
@@ -358,9 +387,12 @@ export function initOverlay(container: HTMLElement): void {
   });
   listEl = document.createElement("div");
   listEl.className = "cmd-list";
+  listEl.id = "cmd-list";
+  listEl.setAttribute("role", "listbox");
+  listEl.setAttribute("aria-label", "Commands");
   const footer = document.createElement("div");
   footer.className = "cmd-footer";
-  footer.textContent = "\u2191\u2193 to move \u00b7 Enter to run \u00b7 Esc to close";
+  footer.textContent = "\u2191\u2193 or Tab to move \u00b7 Enter to run \u00b7 Esc to close";
   dialog.append(input, listEl, footer);
   backdrop.appendChild(dialog);
   root.appendChild(backdrop);

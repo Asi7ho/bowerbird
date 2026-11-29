@@ -59,7 +59,26 @@ export function showRecoveryOffer(opts: {
   });
   // Typing in the dialog must never switch tools or delete a
   // card: the core window handler sees every keydown.
-  sheet.addEventListener("keydown", (e) => e.stopPropagation());
+  sheet.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      // Dismiss without choosing: the journal stays, so
+      // the offer comes back at the next launch.
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    // Two buttons: Tab cycles between them instead of
+    // wandering onto the board behind the modal.
+    if (e.shiftKey && document.activeElement === discardBtn) {
+      e.preventDefault();
+      restoreBtn.focus();
+    } else if (!e.shiftKey && document.activeElement === restoreBtn) {
+      e.preventDefault();
+      discardBtn.focus();
+    }
+  });
   actions.appendChild(discardBtn);
   actions.appendChild(restoreBtn);
   sheet.appendChild(title);

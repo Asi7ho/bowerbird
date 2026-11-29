@@ -749,6 +749,23 @@ async function main() {
       await page.keyboard.press("Escape");
     });
 
+    await check("the command palette announces its rows as a listbox", async () => {
+      // The input is a combobox for the listbox, and the
+      // active row follows arrows and Tab through
+      // aria-activedescendant, not just the active class.
+      await page.keyboard.press("Control+k");
+      await page.locator(".cmd-palette").waitFor({ state: "visible", timeout: READY_TIMEOUT_MS });
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("role")), "combobox");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-expanded")), "true");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-activedescendant")), "cmd-row-0");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-row[role=\"option\"]")?.getAttribute("aria-selected")), "true");
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-activedescendant")), "cmd-row-1");
+      await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-activedescendant")), "cmd-row-2");
+      await page.keyboard.press("Escape");
+    });
+
     await check("board survives a reload", async () => {
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
@@ -1519,6 +1536,19 @@ async function main() {
           assert.ok(m.sub.top >= m.card.top - tol, `${kind} sub text top inside the card`);
         }
       }
+      // The link card's title and domain are real anchors, so
+      // keyboard users can reach and open them.
+      const linkHref = await page.evaluate((cid) => document.querySelector(`#cards .card[data-id="${cid}"] a.link-title`)?.getAttribute("href") ?? null, String(ids.url));
+      assert.equal(linkHref, "https://example.com/");
+      const domainHref = await page.evaluate((cid) => document.querySelector(`#cards .card[data-id="${cid}"] a.link-domain`)?.getAttribute("href") ?? null, String(ids.url));
+      assert.equal(domainHref, "https://example.com/");
+      // And clicking one still opens outside the app: the
+      // click path prevents the default navigation, so the
+      // renderer stays on its own page.
+      const appUrl = page.url();
+      await page.locator(`#cards .card[data-id="${ids.url}"] a.link-title`).click();
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(page.url(), appUrl);
     });
 
     await check("resizing a card keeps its aspect ratio", async () => {
@@ -3587,6 +3617,11 @@ async function main() {
       await page.click('#draw-picker button[data-draw="pencil"]');
       await page.keyboard.press("p");
       assert.equal(await page.evaluate(toolOf), "pencil", "P must not switch the pencil back to the pen");
+      // The active tool is announced, not just styled: the
+      // tool buttons carry aria-pressed with the same state
+      // as the active class.
+      assert.equal(await page.evaluate(() => document.getElementById("tool-draw")?.getAttribute("aria-pressed")), "true");
+      assert.equal(await page.evaluate(() => document.getElementById("tool-select")?.getAttribute("aria-pressed")), "false");
       // R is the one geometry shortcut: it activates the
       // shape last chosen, not always the rectangle. A
       // triangle stays a triangle through R, and R remembers
