@@ -51,8 +51,11 @@ interface BowerbirdAPI {
   contextClassifyAudio(pcm: Float32Array): Promise<{ label: string; score: number }[]>;
   transcribeAudio(pcm: Float32Array): Promise<string | null>;
   contextIndexLoad(): Promise<Record<string, unknown>>;
-  contextIndexSave(index: Record<string, unknown>): Promise<boolean>;
-  contextIndexSaveSync(index: Record<string, unknown>): boolean;
+  // dir is the board folder the index was taken from: the
+  // main process drops the save when that folder is no
+  // longer current (a board switch since dispatch).
+  contextIndexSave(index: Record<string, unknown>, dir: string): Promise<boolean>;
+  contextIndexSaveSync(index: Record<string, unknown>, dir: string): boolean;
   embedFile(path: string): Promise<string>;
   embedFileBytes(name: string, data: ArrayBuffer | Uint8Array): Promise<string>;
   listLibrary(): Promise<{ path: string; items: Array<{ name: string; path: string; relativePath: string; ext: string; kind: string; category: string | null; size_bytes: number; mtime_ms: number }>; categories: Array<{ name: string; count: number }>; uncategorizedCount: number }>;

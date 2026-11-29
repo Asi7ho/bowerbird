@@ -1380,7 +1380,13 @@ function registerIpc(): void {
       return JSON.parse(fs.readFileSync(file, "utf8"));
     } catch { return {}; }
   });
-  function writeContextIndex(index: unknown): boolean {
+  function writeContextIndex(index: unknown, dir?: unknown): boolean {
+    // A save dispatched before a board switch must not land
+    // in the new board's file: the renderer passes the folder
+    // the index was taken from, and a save whose folder is no
+    // longer current is dropped. A save with no folder (an old
+    // caller) still writes, as before.
+    if (typeof dir === "string" && dir !== "" && path.resolve(dir) !== path.resolve(boardDir())) return false;
     try {
       const file = path.join(boardDir(), "context-index.json");
       // Write to a temp file, then rename: a crash or
@@ -1393,15 +1399,15 @@ function registerIpc(): void {
       return true;
     } catch { return false; }
   }
-  ipcMain.handle("bowerbird:context-index-save", (_event, index: unknown) => writeContextIndex(index));
+  ipcMain.handle("bowerbird:context-index-save", (_event, index: unknown, dir: unknown) => writeContextIndex(index, dir));
   // Synchronous twin of the save above, for the
   // beforeunload flush: an async invoke may not
   // complete before the window closes, so a batch
   // indexed just before quitting could be lost.
   // Only the unload flush uses this; ordinary saves
   // stay async.
-  ipcMain.on("bowerbird:context-index-save-sync", (event, index: unknown) => {
-    event.returnValue = writeContextIndex(index);
+  ipcMain.on("bowerbird:context-index-save-sync", (event, index: unknown, dir: unknown) => {
+    event.returnValue = writeContextIndex(index, dir);
   });
 
   ipcMain.handle("bowerbird:fetch-preview", async (_event, url: string) => {
