@@ -19,6 +19,12 @@ import {
 
 export type { SecureEntry, SecureStore } from "./secure-store";
 
+// A single stored value is capped so one plugin cannot
+// grow plugin-storage.json without bound: a chat history
+// or a palette list is kilobytes, so 1 MB is far above
+// anything the bundled plugins store.
+export const MAX_PLUGIN_STORAGE_VALUE_BYTES = 1024 * 1024;
+
 export function pluginCandidates(): Array<{ dir: string; source: "user" | "bundled" }> {
   const out: Array<{ dir: string; source: "user" | "bundled" }> = [];
   if (process.env.BOWERBIRD_PLUGINS_DIR) {

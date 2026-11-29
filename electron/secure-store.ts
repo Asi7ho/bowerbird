@@ -65,6 +65,11 @@ export async function readSecureValue(
   }
 }
 
+// A single secret is capped so one plugin cannot grow
+// secure-storage.json without bound: an API key is a few
+// hundred bytes, so 64 KB is far above anything stored.
+export const MAX_SECURE_STORAGE_VALUE_BYTES = 64 * 1024;
+
 // Write one secret, encrypted. When the OS cannot encrypt,
 // refuse: a secret the app calls secure must never land in
 // plain text on disk.
@@ -75,6 +80,9 @@ export async function writeSecureValue(
   key: string,
   value: string,
 ): Promise<boolean> {
+  if (Buffer.byteLength(String(value), "utf8") > MAX_SECURE_STORAGE_VALUE_BYTES) {
+    throw new Error("secure storage value exceeds 64 KB");
+  }
   if (!(await backend.isEncryptionAvailable())) {
     throw new Error(SECURE_STORE_UNAVAILABLE);
   }

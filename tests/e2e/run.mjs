@@ -1193,6 +1193,20 @@ async function main() {
       }
     });
 
+    await check("oversized plugin and secure storage values are refused", async () => {
+      // A plugin must not be able to grow the storage files
+      // without bound: a value over the cap throws and nothing
+      // is written, while a small value still lands.
+      const big = await page.evaluate(() => window.bowerbird.pluginStorageSet("cap-test", "k", "x".repeat(1024 * 1024 + 1)).then(() => null, (e) => String(e)));
+      assert.match(big, /exceeds 1 MB/);
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("cap-test", "k")), null);
+      await page.evaluate(() => window.bowerbird.pluginStorageSet("cap-test", "k", "small"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("cap-test", "k")), "small");
+      const bigSecret = await page.evaluate(() => window.bowerbird.secureStorageSet("cap-test", "k", "x".repeat(64 * 1024 + 1)).then(() => null, (e) => String(e)));
+      assert.match(bigSecret, /exceeds 64 KB/);
+      assert.equal(await page.evaluate(() => window.bowerbird.secureStorageGet("cap-test", "k")), null);
+    });
+
     await check("the palette routes a plugin command to its plugin", async () => {
       // The palette is a core plugin, always on, and the
       // api-test-plugin is enabled (checklist check).

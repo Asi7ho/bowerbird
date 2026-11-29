@@ -24,7 +24,7 @@ import { isPrivateHost, linkHref, metaContent, readCappedText, resolveHttpUrl, t
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
-import { loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, writeSecureValue } from "./plugin-storage";
+import { MAX_PLUGIN_STORAGE_VALUE_BYTES, loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, writeSecureValue } from "./plugin-storage";
 // The plugin TypeScript transpiler, bundled into electron-dist at
 // build time (scripts/bundle-sucrase.mjs). The packaged app ships
 // no node_modules, so the transpiler is a file inside electron-dist.
@@ -1822,6 +1822,9 @@ function registerIpc(): void {
     return per && typeof per === "object" ? (per[key] ?? null) : null;
   });
   ipcMain.handle("bowerbird:plugin-storage-set", (_event, pluginId: string, key: string, value: unknown) => {
+    if (Buffer.byteLength(JSON.stringify(value) ?? "", "utf8") > MAX_PLUGIN_STORAGE_VALUE_BYTES) {
+      throw new Error("plugin storage value exceeds 1 MB");
+    }
     const data = loadPluginStorage();
     let per = data[pluginId];
     if (!per || typeof per !== "object") { per = {}; data[pluginId] = per; }
