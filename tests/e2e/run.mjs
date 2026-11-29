@@ -162,8 +162,10 @@ const API_TEST_PLUGIN_MANIFEST = {
 
 // Exercises the new API on cards it creates, and leaves
 // the results on the window for the suite to read. The
-// plugin is off by default and only the final check enables
-// it, so its card cannot disturb the earlier checks.
+// plugin is enabled mid-suite and re-activates on every
+// page load, so it keeps exactly one API card: a fresh
+// card per activation would stack over the video card the
+// video checks play.
 const API_TEST_PLUGIN_MAIN = `
 export async function activate(api) {
   // Live counters for the handlers, left on the window so a
@@ -171,10 +173,15 @@ export async function activate(api) {
   // trigger this plugin's registrations.
   const counts = { cmd: 0, action: 0, shortcut: 0 };
   window.__apiTestCounts = counts;
-  const id = api.board.addItem(
+  const existing = api.board.getItems().find((it) => "Text" in it.kind && it.kind.Text.text.startsWith("API card"));
+  const id = existing ? existing.id : api.board.addItem(
     { Text: { text: "API card\\n- [ ] one\\n- [ ] two", bold: false, size: 16, color: "#1A1A1A" } },
     { x: 900, y: 400 }, { w: 320, h: 120 },
   );
+  // Reset first, so the before/after read is the same
+  // whether this is the card's first activation or a later
+  // one: unchecked, then the first task checked.
+  api.cards.setChecklistProgress(id, 0);
   const before = api.cards.getChecklistProgress(api.board.getItem(id));
   api.cards.setChecklistProgress(id, 1);
   const after = api.cards.getChecklistProgress(api.board.getItem(id));
@@ -1633,6 +1640,11 @@ async function main() {
       const audio = board.items.find((it) => "Audio" in it.kind && it.pos.x === 400 && it.pos.y === 320);
       assert.ok(audio, "grid audio card on the board");
       const id = audio.id;
+      // The bridge's setPluginEnabled only persists the
+      // enabled flag — the plugin activates on the reload
+      // after it. The reload is safe here: the api-test
+      // plugin keeps one card, so no card stacks over the
+      // video card the next check plays.
       let enabled = false;
       try {
         assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("visual-library", true)), true);
