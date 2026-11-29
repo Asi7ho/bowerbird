@@ -5,6 +5,7 @@
 // node:assert plus playwright-core's Electron launcher.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1085,6 +1086,61 @@ async function main() {
       assert.equal(counts.cmd, 1);
       assert.equal(counts.action, 1);
       assert.equal(counts.shortcut, 1);
+    });
+
+    await check("ai-chat only sends the key to an allowed provider base", async () => {
+      // The bridge is caller-blind, so main allowlists the AI
+      // base: a plugin calling ai-chat with its own server
+      // must be refused before any request goes out, while a
+      // local base still passes the gate (it fails later, on
+      // connection, not on the allowlist). The dummy key lives
+      // only in this throwaway test profile.
+      await page.evaluate(() => window.bowerbird.aiSetKey("test-key"));
+      const evil = await page.evaluate(() => window.bowerbird.aiChat({ base: "https://evil.example/v1", model: "x", messages: [{ role: "user", content: "hi" }] }).then(() => null, (e) => String(e)));
+      assert.match(evil, /not an allowed provider/);
+      const local = await page.evaluate(() => window.bowerbird.aiChat({ base: "http://127.0.0.1:9/v1", model: "x", messages: [{ role: "user", content: "hi" }] }).then(() => null, (e) => String(e)));
+      assert.doesNotMatch(local, /not an allowed provider/);
+    });
+
+    await check("ai-chat follows a redirect only to an allowed host", async () => {
+      // Main follows redirects by hand: an allowed hop (local
+      // model to local model) carries the key and works, while
+      // a hop to a non-provider host is refused before the key
+      // leaves. Two throwaway local servers; the dummy key
+      // lives only in this test profile.
+      const seen = [];
+      const provider = http.createServer((req, res) => {
+        let body = "";
+        req.on("data", (c) => { body += c; });
+        req.on("end", () => {
+          seen.push(req.headers.authorization || null);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ choices: [{ message: { content: "hello from mock" } }] }));
+        });
+      });
+      const redirector = http.createServer((req, res) => {
+        if (req.url === "/v1/chat/completions") {
+          res.writeHead(307, { Location: `http://127.0.0.1:${provider.address().port}/v1/chat/completions` });
+          res.end();
+        } else {
+          res.writeHead(307, { Location: "https://evil.example/v1/chat/completions" });
+          res.end();
+        }
+      });
+      try {
+        await new Promise((r) => provider.listen(0, "127.0.0.1", r));
+        await new Promise((r) => redirector.listen(0, "127.0.0.1", r));
+        const base = `http://127.0.0.1:${redirector.address().port}/v1`;
+        const ok = await page.evaluate((b) => window.bowerbird.aiChat({ base: b, model: "x", messages: [{ role: "user", content: "hi" }] }).then((v) => v, (e) => String(e)), base);
+        assert.equal(ok, "hello from mock");
+        assert.deepEqual(seen, ["Bearer test-key"]);
+        const evil = await page.evaluate((b) => window.bowerbird.aiChat({ base: b, model: "x", messages: [{ role: "user", content: "hi" }] }).then(() => null, (e) => String(e)), base + "-evil");
+        assert.match(evil, /not an allowed provider/);
+        assert.equal(seen.length, 1);
+      } finally {
+        redirector.close();
+        provider.close();
+      }
     });
 
     await check("the palette routes a plugin command to its plugin", async () => {

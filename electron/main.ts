@@ -21,6 +21,7 @@ import { createExport, resolveBoardAssetPaths } from "./export";
 import { handleAppFileRequest, MIME } from "./appFile";
 import * as context from "./context";
 import { isPrivateHost, linkHref, metaContent, readCappedText, tagContent } from "./link-preview";
+import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
 import { loadPluginEnabled, loadPluginStorage, loadSecureStorage, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, writeSecureValue } from "./plugin-storage";
@@ -1660,23 +1661,56 @@ function registerIpc(): void {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("ai base URL must be http or https");
     if (parsed.protocol === "http:" && !isLocalhost) throw new Error("ai base URL must be https");
     if (!isLocalhost && isPrivateHost(parsed.hostname)) throw new Error("ai base URL is not a public web address");
+    // The bridge is caller-blind: any renderer code — any
+    // plugin — can invoke this handler with any base, and
+    // the renderer-side "ai" permission cannot stop it. So
+    // the key only ever goes to the AI plugin's provider
+    // bases, or a local model. Anything else would hand the
+    // key itself, not just spend quota, to a server the user
+    // never configured.
+    if (!isAllowedAiBase(base)) throw new Error("ai base URL is not an allowed provider");
     const url = new URL("chat/completions", base.endsWith("/") ? base : base + "/").href;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages }),
-      signal: AbortSignal.timeout(120000),
-    });
-    // fetch follows redirects, so a public base could redirect
-    // the POST — model and messages included — to a private
-    // host; check where it actually landed, as fetchPreview does.
-    try {
-      if (res.url && isPrivateHost(new URL(res.url).hostname)) {
-        throw new Error("ai request redirected to a private address");
+    // fetch follows redirects on its own, and a 307/308
+    // replays the POST body to the redirect target — so the
+    // key never rides an automatic redirect. Follow each hop
+    // by hand, and only to a host the key may go to.
+    const MAX_AI_REDIRECTS = 5;
+    let currentUrl = url;
+    let res: Response | undefined;
+    for (let hop = 0; hop <= MAX_AI_REDIRECTS; hop++) {
+      const attempt = await fetch(currentUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model, messages }),
+        signal: AbortSignal.timeout(120000),
+        redirect: "manual",
+      });
+      const status = attempt.status;
+      if (status !== 301 && status !== 302 && status !== 307 && status !== 308) {
+        res = attempt;
+        break;
       }
-    } catch (e) {
-      if (e instanceof Error && e.message.includes("private address")) throw e;
+      const location = attempt.headers.get("location");
+      if (!location) {
+        res = attempt;
+        break;
+      }
+      if (hop === MAX_AI_REDIRECTS) throw new Error("ai request redirected too many times");
+      let next: URL;
+      try {
+        next = new URL(location, currentUrl);
+      } catch {
+        throw new Error("ai request redirected to an invalid URL");
+      }
+      if (!isAllowedAiRedirectTarget(next)) {
+        throw new Error("ai request redirected to a host that is not an allowed provider");
+      }
+      // Drop the redirect body unread so the connection can
+      // close without letting a server push an unbounded body.
+      if (attempt.body) await attempt.body.cancel().catch(() => undefined);
+      currentUrl = next.href;
     }
+    if (!res) throw new Error("ai request redirected too many times");
     if (!res.ok) {
       let detail = "";
       try {
