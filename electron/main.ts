@@ -1807,6 +1807,25 @@ function registerIpc(): void {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("ai base URL must be http or https");
     if (parsed.protocol === "http:" && !isLocalhost) throw new Error("ai base URL must be https");
     if (!isLocalhost && isPrivateHost(parsed.hostname)) throw new Error("ai base URL is not a public web address");
+    // The bridge is caller-blind: any renderer code — any
+    // plugin — can invoke this handler with any base, and
+    // the renderer-side "ai" permission cannot stop it. So
+    // the key only ever goes to the AI plugin's provider
+    // bases, or a local model. Anything else would hand the
+    // key itself, not just spend quota, to a server the user
+    // never configured. Keep this list in sync with PROVIDERS
+    // in plugins/ai/settings.ts.
+    const AI_BASES = [
+      "https://api.openai.com/v1",
+      "https://ollama.com/v1",
+      "https://generativelanguage.googleapis.com/v1beta/openai",
+      "https://api.x.ai/v1",
+      "https://api.deepseek.com/v1",
+      "https://api.mistral.ai/v1",
+      "https://openrouter.ai/api/v1",
+    ];
+    const baseNorm = base.replace(/\/+$/, "");
+    if (!isLocalhost && !AI_BASES.includes(baseNorm)) throw new Error("ai base URL is not an allowed provider");
     const url = new URL("chat/completions", base.endsWith("/") ? base : base + "/").href;
     const res = await fetch(url, {
       method: "POST",

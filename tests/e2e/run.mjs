@@ -1087,6 +1087,20 @@ async function main() {
       assert.equal(counts.shortcut, 1);
     });
 
+    await check("ai-chat only sends the key to an allowed provider base", async () => {
+      // The bridge is caller-blind, so main allowlists the AI
+      // base: a plugin calling ai-chat with its own server
+      // must be refused before any request goes out, while a
+      // local base still passes the gate (it fails later, on
+      // connection, not on the allowlist). The dummy key lives
+      // only in this throwaway test profile.
+      await page.evaluate(() => window.bowerbird.aiSetKey("test-key"));
+      const evil = await page.evaluate(() => window.bowerbird.aiChat({ base: "https://evil.example/v1", model: "x", messages: [{ role: "user", content: "hi" }] }).then(() => null, (e) => String(e)));
+      assert.match(evil, /not an allowed provider/);
+      const local = await page.evaluate(() => window.bowerbird.aiChat({ base: "http://127.0.0.1:9/v1", model: "x", messages: [{ role: "user", content: "hi" }] }).then(() => null, (e) => String(e)));
+      assert.doesNotMatch(local, /not an allowed provider/);
+    });
+
     await check("the palette routes a plugin command to its plugin", async () => {
       // The palette is a core plugin, always on, and the
       // api-test-plugin is enabled (checklist check).
