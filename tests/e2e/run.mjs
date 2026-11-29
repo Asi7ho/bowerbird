@@ -4284,6 +4284,10 @@ async function main() {
       await page.keyboard.press("v");
       await doubleClick(page, 600, 600);
       await page.waitForSelector("textarea.note-edit", { timeout: READY_TIMEOUT_MS });
+      // Typing appends: the editor opens with the cursor at
+      // the end, so the expected text is what was already
+      // there plus what was typed.
+      const beforeKeep = await page.evaluate(() => document.querySelector("textarea.note-edit")?.value ?? "");
       await page.keyboard.type("Keep me safe");
       const disk = readBoard();
       disk.camera.zoom = 9.9; // obviously external, so the guard refuses
@@ -4295,7 +4299,7 @@ async function main() {
       // The note commits when the dialog takes focus and
       // lands on the save after the outside edit is resolved.
       await waitFor("\"Keep me safe\" in board.json", () =>
-        textCards().some((it) => it.kind.Text.text === "Keep me safe"),
+        textCards().some((it) => it.kind.Text.text === beforeKeep + "Keep me safe"),
       );
     });
 
@@ -4307,7 +4311,12 @@ async function main() {
       await page.keyboard.press("v");
       await doubleClick(page, 600, 600);
       await page.waitForSelector("textarea.note-edit", { timeout: READY_TIMEOUT_MS });
+      // Typing appends: the note already holds "Keep me
+      // safe" from the conflict check above, so the edited
+      // text is that plus what is typed here.
+      const beforeKill = await page.evaluate(() => document.querySelector("textarea.note-edit")?.value ?? "");
       await page.keyboard.type("Do not lose me");
+      const edited = beforeKill + "Do not lose me";
       const disk = readBoard();
       disk.camera.zoom = 9.9; // obviously external, so the guard refuses
       const tmp3 = `${boardPath}.tmp`;
@@ -4320,9 +4329,9 @@ async function main() {
       await waitFor("journal holds the refused edit", () => {
         if (!fs.existsSync(recoveryPath)) return null;
         const rec = JSON.parse(fs.readFileSync(recoveryPath, "utf8"));
-        return rec.board?.items?.some((it) => "Text" in it.kind && it.kind.Text.text === "Do not lose me") ? true : null;
+        return rec.board?.items?.some((it) => "Text" in it.kind && it.kind.Text.text === edited) ? true : null;
       });
-      assert.equal(textCards().some((it) => it.kind.Text.text === "Do not lose me"), false);
+      assert.equal(textCards().some((it) => it.kind.Text.text === edited), false);
       // Kill the process dead (no beforeunload, no save) and relaunch.
       // Playwright's app.process() throws once the process is
       // dead, so capture the ChildProcess first and poll it —
@@ -4338,7 +4347,7 @@ async function main() {
       await page.waitForSelector("#recovery-dialog", { timeout: READY_TIMEOUT_MS });
       await page.locator(".recovery-restore").click();
       await waitFor("restored note in board.json", () =>
-        textCards().some((it) => it.kind.Text.text === "Do not lose me"),
+        textCards().some((it) => it.kind.Text.text === edited),
       );
       assert.equal(fs.existsSync(recoveryPath), false);
     });
