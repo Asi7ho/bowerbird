@@ -45,7 +45,11 @@ function el<T extends HTMLElement>(id: string): T | null {
 function setSettingsTab(tab: string): void {
   if (!backdrop) return;
   for (const btn of Array.from(backdrop.querySelectorAll("[data-settings-tab]"))) {
-    (btn as HTMLElement).classList.toggle("active", (btn as HTMLElement).dataset.settingsTab === tab);
+    const elBtn = btn as HTMLElement;
+    const selected = elBtn.dataset.settingsTab === tab;
+    elBtn.classList.toggle("active", selected);
+    // The active tab is announced, not just styled.
+    elBtn.setAttribute("aria-selected", String(selected));
   }
   const sections: Record<string, string> = {
     general: "settings-section-general",
@@ -84,6 +88,12 @@ function renderShortcutsTab(): void {
     const isCapturing = capturingId === action.id;
     keyBtn.textContent = isCapturing ? "Press a key…" : displayBinding(binding(action.id));
     if (isCapturing) keyBtn.classList.add("capturing");
+    // The button's text is only the keys ("Ctrl+Z"): a
+    // screen reader hears which action they belong to,
+    // and whether it is listening for the next press.
+    keyBtn.setAttribute("aria-label", isCapturing
+      ? `${action.label} shortcut, press a key`
+      : `${action.label} shortcut, currently ${displayBinding(binding(action.id))}`);
     keyBtn.addEventListener("click", () => {
       capturingId = capturingId === action.id ? null : action.id;
       renderShortcutsTab();
@@ -466,14 +476,14 @@ export function activate(context: PluginContext): void {
         <button class="close" id="settings-close" title="Close (Esc)">×</button>
       </div>
       <div id="settings-layout">
-        <div id="settings-tabs">
-          <button data-settings-tab="general" class="active">General</button>
-          <button data-settings-tab="shortcuts">Shortcuts</button>
-          <button data-settings-tab="plugins">Plugins</button>
-          <button data-settings-tab="plugin-settings">Plugin settings</button>
+        <div id="settings-tabs" role="tablist" aria-label="Settings sections">
+          <button id="settings-tab-general" data-settings-tab="general" class="active" role="tab" aria-selected="true" aria-controls="settings-section-general">General</button>
+          <button id="settings-tab-shortcuts" data-settings-tab="shortcuts" role="tab" aria-selected="false" aria-controls="settings-section-shortcuts">Shortcuts</button>
+          <button id="settings-tab-plugins" data-settings-tab="plugins" role="tab" aria-selected="false" aria-controls="settings-section-plugins">Plugins</button>
+          <button id="settings-tab-plugin-settings" data-settings-tab="plugin-settings" role="tab" aria-selected="false" aria-controls="settings-section-plugin-settings">Plugin settings</button>
         </div>
         <div id="settings-content">
-          <div id="settings-section-general" class="settings-section">
+          <div id="settings-section-general" class="settings-section" role="tabpanel" aria-labelledby="settings-tab-general">
             <h3>Canvas</h3>
             <div class="canvas-opt" id="bg-opts"></div>
             <div class="canvas-opt" id="grid-opts"></div>
@@ -501,14 +511,14 @@ export function activate(context: PluginContext): void {
             <textarea id="feedback-text" rows="4" placeholder="What happened, or what would you like?"></textarea>
             <button id="btn-feedback">Send feedback</button>
           </div>
-          <div id="settings-section-shortcuts" class="settings-section" style="display:none">
+          <div id="settings-section-shortcuts" class="settings-section" role="tabpanel" aria-labelledby="settings-tab-shortcuts" style="display:none">
             <h3>Keyboard shortcuts</h3>
             <div id="shortcuts-edit-list"></div>
           </div>
-          <div id="settings-section-plugins" class="settings-section" style="display:none">
+          <div id="settings-section-plugins" class="settings-section" role="tabpanel" aria-labelledby="settings-tab-plugins" style="display:none">
             <div id="plugin-list"></div>
           </div>
-          <div id="settings-section-plugin-settings" class="settings-section" style="display:none">
+          <div id="settings-section-plugin-settings" class="settings-section" role="tabpanel" aria-labelledby="settings-tab-plugin-settings" style="display:none">
             <div id="plugin-settings-sections"></div>
             <p class="meta" id="plugin-settings-empty" style="display:none">No plugin settings</p>
           </div>
