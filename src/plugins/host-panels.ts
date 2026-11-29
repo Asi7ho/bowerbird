@@ -150,6 +150,8 @@ function ensureTabsBar(): void {
   tabsEl.className = "plugin-tabs";
   tabsListEl = document.createElement("div");
   tabsListEl.className = "plugin-tabs-list";
+  tabsListEl.setAttribute("role", "tablist");
+  tabsListEl.setAttribute("aria-label", "Panels");
   const close = document.createElement("button");
   close.className = "plugin-tabs-close";
   close.textContent = "×";
@@ -179,6 +181,7 @@ export function updatePanelDock(): void {
     const active = !p.hidden && key === activePanelKey;
     p.tab.style.display = p.hidden ? "none" : "";
     p.tab.classList.toggle("active", active);
+    p.tab.setAttribute("aria-selected", String(active));
     p.el.style.display = active ? "" : "none";
   }
   if (shell.panelsToggleEl) {
@@ -273,6 +276,9 @@ export function registerPanel(pluginId: string, def: PluginPanelDef): void {
   // sits above the active panel and switches between them.
   const wrap = document.createElement("div");
   wrap.className = "plugin-panel";
+  wrap.id = `panel-${pluginId}-${def.id}`;
+  wrap.setAttribute("role", "tabpanel");
+  wrap.setAttribute("aria-label", def.title);
   wrap.dataset.plugin = pluginId;
   wrap.dataset.panel = def.id;
   const body = document.createElement("div");
@@ -281,6 +287,12 @@ export function registerPanel(pluginId: string, def: PluginPanelDef): void {
   shell.panelsEl?.appendChild(wrap);
   const tab = document.createElement("button");
   tab.className = "plugin-tab";
+  // A tab announces which panel is showing, not just
+  // which one looks active: role=tab with aria-selected
+  // synced in updatePanelDock, pointing at its panel.
+  tab.setAttribute("role", "tab");
+  tab.setAttribute("aria-selected", "false");
+  tab.setAttribute("aria-controls", wrap.id);
   // Tabs are icons only: the title stays as the tooltip
   // and aria-label, so the panel is still named on hover
   // and to screen readers, without text in the tab bar.
