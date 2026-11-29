@@ -1246,15 +1246,20 @@ async function main() {
       // Only the feedback address, with only subject + body,
       // may open a compose window: a plugin must not be able
       // to add recipients to a message sent from the user's
-      // mail account.
+      // mail account. The refusals throw before anything is
+      // opened, so they spawn nothing. The happy path — the
+      // feedback box's own mailto opening — is NOT asserted
+      // here: opening a real composer spawns the OS mail
+      // handler, which lingers with no mail client in CI and
+      // holds the runner open past the job timeout (the
+      // suite passed 90/90, then the job hung 13 minutes).
+      // It is covered by the live probe instead.
       const cc = await page.evaluate(() => window.bowerbird.openExternal("mailto:wren7762@gmail.com?cc=evil@example.com&subject=x").then(() => null, (e) => String(e)));
       assert.match(cc, /not the feedback address/);
+      const bcc = await page.evaluate(() => window.bowerbird.openExternal("mailto:wren7762@gmail.com?bcc=evil@example.com&subject=x&body=y").then(() => null, (e) => String(e)));
+      assert.match(bcc, /not the feedback address/);
       const other = await page.evaluate(() => window.bowerbird.openExternal("mailto:someone@example.com?subject=x&body=y").then(() => null, (e) => String(e)));
       assert.match(other, /not the feedback address/);
-      // The feedback box's own form still opens: it resolves
-      // (no mail client in CI, so nothing launches).
-      const legit = await page.evaluate(() => window.bowerbird.openExternal("mailto:wren7762@gmail.com?subject=Hi&body=hello").then(() => "ok", (e) => String(e)));
-      assert.equal(legit, "ok");
     });
 
     await check("the palette routes a plugin command to its plugin", async () => {
