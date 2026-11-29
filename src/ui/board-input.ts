@@ -639,7 +639,13 @@ export function attachBoardListeners(): void {
     const action = btn.dataset.action;
     const it = S.api.board.getItem(id);
     if (!it) return;
-    if (action === "open-link" && "UrlCard" in it.kind) openExternal(it.kind.UrlCard.url);
+    if (action === "open-link" && "UrlCard" in it.kind) {
+      // The anchor carries a real href for keyboard users,
+      // so the click must not navigate the app itself: the
+      // external open owns it.
+      e.preventDefault();
+      openExternal(it.kind.UrlCard.url);
+    }
     if (action === "play-audio" && "Audio" in it.kind) S.api.media.toggleAudio(id, it.kind.Audio.path);
     if (action === "toggle-transcript" && "Audio" in it.kind) {
       // The card's height is the state: taller than the hidden
@@ -663,6 +669,13 @@ export function attachBoardListeners(): void {
       if (isInlineVideo(v.source, v.remote)) S.api.media.playVideo(id);
       else openExternal(v.source);
     }
+  });
+
+  // A middle-click on a link anchor would otherwise open the
+  // URL in a new app window: the anchor carries an href for
+  // keyboard users, so the click path owns opening it.
+  S.cardsEl.addEventListener("auxclick", (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest('a[data-action="open-link"]')) e.preventDefault();
   });
 
     // The waveform and the timeline are both seek controls:

@@ -1509,6 +1509,19 @@ async function main() {
           assert.ok(m.sub.top >= m.card.top - tol, `${kind} sub text top inside the card`);
         }
       }
+      // The link card's title and domain are real anchors, so
+      // keyboard users can reach and open them.
+      const linkHref = await page.evaluate((cid) => document.querySelector(`#cards .card[data-id="${cid}"] a.link-title`)?.getAttribute("href") ?? null, String(ids.url));
+      assert.equal(linkHref, "https://example.com/");
+      const domainHref = await page.evaluate((cid) => document.querySelector(`#cards .card[data-id="${cid}"] a.link-domain`)?.getAttribute("href") ?? null, String(ids.url));
+      assert.equal(domainHref, "https://example.com/");
+      // And clicking one still opens outside the app: the
+      // click path prevents the default navigation, so the
+      // renderer stays on its own page.
+      const appUrl = page.url();
+      await page.locator(`#cards .card[data-id="${ids.url}"] a.link-title`).click();
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(page.url(), appUrl);
     });
 
     await check("resizing a card keeps its aspect ratio", async () => {
