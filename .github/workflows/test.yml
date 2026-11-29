@@ -48,6 +48,14 @@ jobs:
       - name: Build the production app
         run: npm run build
       - name: End-to-end tests
+        # The link-card check clicks a link, which opens the
+        # machine's browser — and on a runner that browser
+        # holds the display open until the job times out.
+        # BROWSER makes xdg-open run a no-op instead, so the
+        # click still opens outside the app without ever
+        # launching a browser.
+        env:
+          BROWSER: /bin/true
         run: xvfb-run -a npm run test:e2e
       - name: Upload failure screenshot
         if: failure()
