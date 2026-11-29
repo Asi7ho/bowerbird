@@ -1203,6 +1203,16 @@ export function attachWindowListeners(): void {
     // and a space started panning. Ctrl/Cmd shortcuts,
     // Escape and Tab still work in inputs.
     if (active && active.tagName === "INPUT" && !ctrl0 && e.key !== "Escape" && e.key !== "Tab") return;
+    // Focus is on a control — a button, a link, a panel
+    // control, a card's own control — so a plain key must be
+    // that control's own: Enter clicks the button, Space
+    // clicks it, Delete deletes nothing here. Without this,
+    // Enter on any focused button ran create-edit instead of
+    // clicking it (a note opened where a delete should have
+    // happened), and Delete deleted the selected card behind
+    // the control. Ctrl/Cmd shortcuts, Escape and Tab still
+    // fall through, as they do in inputs.
+    if (active && (active.tagName === "BUTTON" || active.tagName === "A" || active.closest("#toolbar, #title-bar, #plugin-panels, #cards")) && !ctrl0 && e.key !== "Escape" && e.key !== "Tab") return;
     // Focus is on a playing video or audio element: Tab, Space
     // and the arrows are that element's own controls (Tab moves
     // through the video controls, Space toggles play, arrows
