@@ -99,6 +99,12 @@ export function renderSettings(api: PluginContext, container: HTMLElement): void
   keyState.className = "ai-key-state";
   container.appendChild(keyState);
 
+  // A notice when the saved key was removed at startup
+  // because this computer has no secure store.
+  const keyNotice = document.createElement("p");
+  keyNotice.className = "ai-key-notice";
+  container.appendChild(keyNotice);
+
   // Model.
   const modelField = document.createElement("div");
   modelField.className = "ai-field";
@@ -126,6 +132,7 @@ export function renderSettings(api: PluginContext, container: HTMLElement): void
     modelInput.placeholder = provider.defaultModel;
     const saved = await hasKey(api);
     keyState.textContent = saved ? "Key saved." : "No key saved yet.";
+    keyNotice.textContent = (await api.ai.keyNotice()) ?? "";
     keyInput.value = "";
     keyInput.placeholder = saved ? "Saved — paste a new key to replace it" : "Paste your API key";
   };
@@ -145,7 +152,14 @@ export function renderSettings(api: PluginContext, container: HTMLElement): void
     await api.storage.set(MODEL_KEY, model || provider.defaultModel);
     const key = keyInput.value.trim();
     if (key) {
-      await api.ai.setKey(key);
+      try {
+        await api.ai.setKey(key);
+      } catch (e) {
+        // No secure store: the key was refused, not saved
+        // in plain text. Say so instead of showing "Saved".
+        keyState.textContent = e instanceof Error ? e.message : "The key was not saved.";
+        return;
+      }
     }
     await refresh();
     saveBtn.textContent = "Saved";

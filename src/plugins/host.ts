@@ -970,6 +970,10 @@ function createContext(manifest: PluginManifest, opts?: { trial?: boolean; first
         require("ai");
         return bridge!.aiSetKey(key);
       },
+      keyNotice: async () => {
+        require("ai");
+        return bridge!.aiKeyNotice();
+      },
     },
     storage: {
       get: async (key: string) => {

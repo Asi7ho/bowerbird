@@ -404,6 +404,7 @@ export interface PluginBridge {
   aiChat(opts: { base: string; model: string; messages: Array<{ role: string; content: string }> }): Promise<string>;
   aiHasKey(): Promise<boolean>;
   aiSetKey(key: string): Promise<boolean>;
+  aiKeyNotice(): Promise<string | null>;
   openExternal(target: string): Promise<void>;
   listBackups(): Promise<Array<{ name: string; items: number; size: number }>>;
   listAllBackups(): Promise<Array<{ name: string; items: number; size: number; mtimeMs: number }>>;
@@ -1326,6 +1327,9 @@ export interface PluginContext {
     chat: (opts: { base: string; model: string; messages: Array<{ role: string; content: string }> }) => Promise<string>;
     hasKey: () => Promise<boolean>;
     setKey: (key: string) => Promise<boolean>;
+    // A notice when the startup migration removed the saved
+    // key (no secure store to move it to), else null.
+    keyNotice: () => Promise<string | null>;
   };
   storage: {
     get: (key: string) => Promise<unknown>;
@@ -1334,11 +1338,12 @@ export interface PluginContext {
   };
   // Secure storage: for secrets, which survive restarts like
   // storage, but are encrypted by the OS keychain where the
-  // OS can encrypt (macOS always can), and flagged plain
-  // where it cannot. Same "storage" permission as storage:
-  // a plugin that may store settings may store a secret
-  // securely, but only its own secrets, never another
-  // plugin's — the main process scopes by plugin id.
+  // OS can encrypt (macOS always can). Where it cannot, the
+  // write is refused — a secret is never stored in plain
+  // text. Same "storage" permission as storage: a plugin
+  // that may store settings may store a secret securely,
+  // but only its own secrets, never another plugin's — the
+  // main process scopes by plugin id.
   secureStorage: {
     available: () => Promise<boolean>;
     get: (key: string) => Promise<string | null>;

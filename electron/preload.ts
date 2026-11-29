@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld("bowerbird", {
   aiChat: (opts: { base: string; model: string; messages: Array<{ role: string; content: string }> }) => ipcRenderer.invoke("bowerbird:ai-chat", opts),
   aiHasKey: () => ipcRenderer.invoke("bowerbird:ai-has-key"),
   aiSetKey: (key: string) => ipcRenderer.invoke("bowerbird:ai-set-key", key),
+  aiKeyNotice: () => ipcRenderer.invoke("bowerbird:ai-key-notice"),
   openExternal: (target: string) => ipcRenderer.invoke("bowerbird:open-external", target),
   getAppSettings: () => ipcRenderer.invoke("bowerbird:get-app-settings"),
   setPanelWidth: (width: number) => ipcRenderer.invoke("bowerbird:set-panel-width", width),
