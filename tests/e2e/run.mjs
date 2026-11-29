@@ -416,6 +416,22 @@ async function waitFor(label, fn, timeoutMs = READY_TIMEOUT_MS) {
   fail(`timed out waiting for: ${label}${lastError ? ` (last error: ${String(lastError)})` : ""}`);
 }
 
+// A stale recovery journal — left when an earlier check's
+// direct board write raced the app's debounced save —
+// surfaces as a modal on reload and blocks every click
+// behind its backdrop. The disk board is the suite's
+// truth, so discard the journalled edits when it shows.
+async function dismissRecoveryDialog(page) {
+  const dialog = page.locator("#recovery-dialog");
+  try {
+    await dialog.waitFor({ state: "visible", timeout: 10000 });
+  } catch {
+    return; // No offer showing.
+  }
+  await page.locator(".recovery-discard").click();
+  await page.locator("#recovery-backdrop").waitFor({ state: "detached", timeout: READY_TIMEOUT_MS });
+}
+
 async function main() {
   if (!process.env.DISPLAY && process.platform === "linux") {
     fail("no display: run under xvfb-run -a (see tests/README.md)");
@@ -1604,6 +1620,117 @@ async function main() {
         const n = await page.locator(`#cards .card[data-id="${id}"] .audio-wave`).first().locator("rect.played").count();
         return n >= 68 && n <= 84 ? n : null;
       });
+    });
+
+    await check("an audio card plays and seeks from the library", async () => {
+      // The library renders the board card's own markup, so
+      // its play button, timeline and wave must work in
+      // place — the old tile/seek wiring never matched the
+      // renderer and a library audio card was dead. Reuses
+      // the grid's birdsong card; the library preview is its
+      // own Audio element, so the board card stays paused.
+      const board = readBoard();
+      const audio = board.items.find((it) => "Audio" in it.kind && it.pos.x === 400 && it.pos.y === 320);
+      assert.ok(audio, "grid audio card on the board");
+      const id = audio.id;
+      let enabled = false;
+      try {
+        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("visual-library", true)), true);
+        enabled = true;
+        await page.reload();
+        await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
+        await dismissRecoveryDialog(page);
+        await page.locator('.plugin-tab[aria-label="Visual Library"]').click();
+        const wrap = `.vl-board-wrap[data-board-id="${id}"]`;
+        await page.locator(wrap).first().waitFor({ timeout: READY_TIMEOUT_MS });
+        await page.locator(`${wrap} button.audio-play`).first().click();
+        await waitFor("library audio shows Pause", async () => {
+          const label = await page.evaluate((w) => document.querySelector(w)?.querySelector("button.audio-play")?.getAttribute("aria-label") ?? "", wrap);
+          return label === "Pause audio" ? true : null;
+        });
+        // Clicking the timeline track three quarters across seeks there.
+        const track = page.locator(`${wrap} .audio-track`).first();
+        const tbox = await track.boundingBox();
+        assert.ok(tbox, "library timeline track on screen");
+        await page.mouse.click(tbox.x + tbox.width * 0.75, tbox.y + tbox.height / 2);
+        await page.locator(`${wrap} button.audio-play`).first().click();
+        await waitFor("library seek shows", async () => {
+          const n = await page.locator(`${wrap} .audio-wave`).first().locator("rect.played").count();
+          return n >= 68 && n <= 84 ? n : null;
+        });
+      } finally {
+        // Leave the board as it was even when the middle
+        // failed: the plugin off, so later checks are not
+        // poisoned by an open library panel.
+        if (enabled) {
+          await page.evaluate(() => window.bowerbird.setPluginEnabled("visual-library", false)).catch(() => undefined);
+          await page.reload().catch(() => undefined);
+          await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS }).catch(() => undefined);
+          await dismissRecoveryDialog(page).catch(() => undefined);
+        }
+      }
+      // Leave the board as it was: the plugin off, its tab gone.
+      assert.equal(await page.locator('.plugin-tab[aria-label="Visual Library"]').count(), 0);
+    });
+
+    await check("an audio card plays from a slide", async () => {
+      // A slide renders the board card's own markup, so its
+      // play button must work in place — the old tile
+      // wiring never matched the renderer and slide audio
+      // was dead. A frame is written around the grid's
+      // birdsong card, then removed again, so the board
+      // is left as it was.
+      const board = readBoard();
+      const audio = board.items.find((it) => "Audio" in it.kind && it.pos.x === 400 && it.pos.y === 320);
+      assert.ok(audio, "grid audio card on the board");
+      const frameId = Math.max(board.next_id, ...board.items.map((it) => it.id)) + 1;
+      board.items.push({ id: frameId, pos: { x: 350, y: 270 }, size: { w: 400, h: 300 }, group: null, kind: { Plugin: { plugin: "presentation", kind: "slide", data: {} } } });
+      board.next_id = frameId;
+      const tmp = `${boardPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(board));
+      fs.renameSync(tmp, boardPath);
+      let enabled = false;
+      try {
+        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("presentation", true)), true);
+        enabled = true;
+        await page.reload();
+        await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
+        await dismissRecoveryDialog(page);
+        await page.locator('.plugin-tab[aria-label="Presentation"]').click();
+        await page.locator('button[aria-label="Play presentation"]').first().waitFor({ timeout: READY_TIMEOUT_MS });
+        await page.locator('button[aria-label="Play presentation"]').first().click();
+        const slide = ".pres-slide-card-wrap";
+        await page.locator(`${slide} .audio-play`).first().waitFor({ timeout: READY_TIMEOUT_MS });
+        await page.locator(`${slide} button.audio-play`).first().click();
+        await waitFor("slide audio shows Pause", async () => {
+          const label = await page.evaluate(() => document.querySelector(".pres-slide-card-wrap button.audio-play")?.getAttribute("aria-label") ?? "");
+          return label === "Pause audio" ? true : null;
+        });
+        await page.locator(`${slide} button.audio-play`).first().click();
+        await waitFor("slide audio shows Play", async () => {
+          const label = await page.evaluate(() => document.querySelector(".pres-slide-card-wrap button.audio-play")?.getAttribute("aria-label") ?? "");
+          return label === "Play audio" ? true : null;
+        });
+      } finally {
+        // Leave the board as it was even when the middle
+        // failed: the frame out and the plugin off, so later
+        // checks are not poisoned by a slide on the board.
+        try {
+          const board2 = readBoard();
+          board2.items = board2.items.filter((it) => it.id !== frameId);
+          fs.writeFileSync(tmp, JSON.stringify(board2));
+          fs.renameSync(tmp, boardPath);
+        } catch { /* the frame was never written */ }
+        if (enabled) {
+          await page.evaluate(() => window.bowerbird.setPluginEnabled("presentation", false)).catch(() => undefined);
+          await page.reload().catch(() => undefined);
+          await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS }).catch(() => undefined);
+          await dismissRecoveryDialog(page).catch(() => undefined);
+        }
+      }
+      // Leave the board as it was: the frame out, the plugin off.
+      assert.equal(await page.locator('.plugin-tab[aria-label="Presentation"]').count(), 0);
+      assert.ok(!readBoard().items.some((it) => it.id === frameId));
     });
 
     await check("a video card shows a poster, not a video element, until played", async () => {
