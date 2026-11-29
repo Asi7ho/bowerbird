@@ -216,6 +216,13 @@ export function renderSections(api: PluginContext, container: HTMLElement, mode:
     const wrap = document.createElement("div");
     wrap.className = "vl-category";
     wrap.dataset.category = section.key;
+    // The header is a row: the collapse button (arrow, name,
+    // count) and, for a user category, its own delete button.
+    // The delete used to be a span inside the collapse
+    // button — a button cannot hold another button, and a
+    // span is not reachable by keyboard at all.
+    const headRow = document.createElement("div");
+    headRow.className = "vl-category-head-row";
     const head = document.createElement("button");
     head.className = "vl-category-head";
     const isCollapsed = isSectionCollapsed(section.key);
@@ -248,6 +255,13 @@ export function renderSections(api: PluginContext, container: HTMLElement, mode:
         if (e.key === "Enter") commit(true);
         else if (e.key === "Escape") commit(false);
       });
+      // Space fires the head button's click on keyup: the
+      // section would collapse, the re-render would drop
+      // this input, and the rename would commit half-typed.
+      // The click is the keyup's default action, so stopping
+      // propagation is not enough — it needs preventDefault.
+      // The keydown must stay defaulted, or no space is typed.
+      input.addEventListener("keyup", (e) => { e.stopPropagation(); e.preventDefault(); });
       input.addEventListener("blur", () => commit(true));
       input.addEventListener("click", (e) => e.stopPropagation());
       input.addEventListener("dblclick", (e) => e.stopPropagation());
@@ -272,14 +286,25 @@ export function renderSections(api: PluginContext, container: HTMLElement, mode:
     count.className = "vl-count";
     count.textContent = `(${section.items.length})`;
     head.append(count);
+    // F2 renames, like the double-click: keyboard users
+    // otherwise have no way to rename a category.
+    head.addEventListener("keydown", (e) => {
+      if (e.key === "F2" && isUserCategory) {
+        e.stopPropagation();
+        e.preventDefault();
+        editingCategory = section.key;
+        updateAllDynamic(api);
+      }
+    });
     if (isUserCategory) {
-      const del = document.createElement("span");
+      const del = document.createElement("button");
+      del.type = "button";
       del.className = "vl-category-delete";
       del.textContent = "×";
       del.title = "Delete category";
-      del.setAttribute("aria-label", "Delete category");
+      del.setAttribute("aria-label", `Delete category ${section.label}`);
       del.addEventListener("click", (e) => {
-        // Inside the collapse button: stop the click from
+        // Next to the collapse button: stop the click from
         // toggling the section as well. Deleting a category
         // never deletes its cards — they return to
         // Uncategorized.
@@ -287,7 +312,9 @@ export function renderSections(api: PluginContext, container: HTMLElement, mode:
         deleteCategory(api, section.key);
         updateAllDynamic(api);
       });
-      head.append(del);
+      headRow.append(head, del);
+    } else {
+      headRow.append(head);
     }
     head.addEventListener("click", () => {
       // Keep the scroll position: collapsing a section far
@@ -299,7 +326,7 @@ export function renderSections(api: PluginContext, container: HTMLElement, mode:
       if (panelSections) panelSections.scrollTop = panelTop;
       if (viewSections) viewSections.scrollTop = viewTop;
     });
-    wrap.appendChild(head);
+    wrap.appendChild(headRow);
     const body = document.createElement("div");
     body.className = "vl-category-body";
     wrap.appendChild(body);

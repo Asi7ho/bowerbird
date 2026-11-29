@@ -175,13 +175,21 @@
    type. The 12px margin below it is the breathing room
    between the category name and the first card, which was
    only the button's own 6px padding before. */
+/* The category header row: the collapse button takes the
+   row's width, the delete button sits at its end. */
+.vl-category-head-row {
+   display: flex;
+   align-items: center;
+   margin-bottom: 12px;
+}
+
 .vl-category .vl-category-head {
    display: flex;
    align-items: center;
    gap: 6px;
-   width: 100%;
+   flex: 1 1 auto;
+   min-width: 0;
    padding: 6px 4px;
-   margin-bottom: 12px;
    background: none;
    border: none;
    border-radius: 0;
@@ -235,6 +243,10 @@
    display: flex;
    align-items: center;
    justify-content: center;
+   padding: 0;
+   background: none;
+   border: none;
+   font: inherit;
    color: var(--grey);
    font-size: 16px;
    line-height: 1;
