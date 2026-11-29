@@ -739,6 +739,23 @@ async function main() {
       await page.keyboard.press("Escape");
     });
 
+    await check("the command palette announces its rows as a listbox", async () => {
+      // The input is a combobox for the listbox, and the
+      // active row follows arrows and Tab through
+      // aria-activedescendant, not just the active class.
+      await page.keyboard.press("Control+k");
+      await page.locator(".cmd-palette").waitFor({ state: "visible", timeout: READY_TIMEOUT_MS });
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("role")), "combobox");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-expanded")), "true");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-activedescendant")), "cmd-row-0");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-row[role=\"option\"]")?.getAttribute("aria-selected")), "true");
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-activedescendant")), "cmd-row-1");
+      await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(() => document.querySelector(".cmd-input")?.getAttribute("aria-activedescendant")), "cmd-row-2");
+      await page.keyboard.press("Escape");
+    });
+
     await check("board survives a reload", async () => {
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
