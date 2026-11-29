@@ -13,6 +13,10 @@ interface SearchContext {
   getBoard(): Board;
   getBoardGeneration(): number;
   getBoardSearchVersion(): number;
+  // The folder of the board the index belongs to: a save
+  // carries it, so the main process can drop a save whose
+  // board has changed (see doSaveContextIndex).
+  getBoardDir(): string;
   media: Media;
   // The cards layer, read lazily: the board DOM is built by
   // the core-board plugin, so the cards element does not
@@ -153,7 +157,15 @@ export function createBoardSearch(ctx: SearchContext): BoardSearch {
     return obj;
   }
   function doSaveContextIndex(): void {
-    void api.contextIndexSave(buildContextIndexObj()).catch(() => undefined);
+    // The save is dispatched async and the main process
+    // resolves the board folder when it handles it — so a
+    // save dispatched just before a board switch could land
+    // in the new board's file. It carries the folder it was
+    // taken from, and the main process drops it when that
+    // folder is no longer current. Dropping cannot lose data:
+    // the new board's file keeps its last good index, and it
+    // re-indexes media missing from it.
+    void api.contextIndexSave(buildContextIndexObj(), ctx.getBoardDir()).catch(() => undefined);
   }
   function saveContextIndex(): void {
     if (contextIndexSaveTimer) return;
@@ -168,7 +180,7 @@ export function createBoardSearch(ctx: SearchContext): BoardSearch {
     // use the synchronous channel there. Every other
     // flush stays async and non-blocking.
     if (sync) {
-      try { api.contextIndexSaveSync(buildContextIndexObj()); } catch { /* the async save already ran, or the index is lost */ }
+      try { api.contextIndexSaveSync(buildContextIndexObj(), ctx.getBoardDir()); } catch { /* the async save already ran, or the index is lost */ }
       return;
     }
     doSaveContextIndex();

@@ -62,6 +62,7 @@ describe("createBoardSearch", () => {
       getBoard: () => board,
       getBoardGeneration: () => 1,
       getBoardSearchVersion: () => 1,
+      getBoardDir: () => "/boards/test",
       media: {
         indexPdfForSearch: () => { },
         pdfSearchText: new Map(),

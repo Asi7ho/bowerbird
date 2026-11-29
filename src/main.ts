@@ -126,6 +126,7 @@ C.search = createBoardSearch({
   getBoard: () => C.board,
   getBoardGeneration: () => C.boardGeneration,
   getBoardSearchVersion: () => C.boardSearchVersion,
+  getBoardDir: () => C.boardDir,
   media: C.media,
   getCardsEl: () => C.cardsEl,
   onJumpTo: (target) => {

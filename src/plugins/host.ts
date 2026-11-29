@@ -6,7 +6,7 @@
 import type { Anchor, ArrangeOptions, Board, BoardController, Camera, Item, Kind, Layer, PluginBridge, PluginBuiltinCardDef, PluginCardDecoratorDef, PluginCardDef, PluginCommandDef, PluginContext, PluginCreateActionDef, PluginHost, PluginManifest, PluginOverlayDef, PluginPanelDef, PluginSettingsSectionDef, PluginShortcutDef, PluginToolDef, PluginViewDef, Pt, SettingsUI, ShellElements, Size, StrokeGradient } from "bowerbird-plugin-api";
 export type { Anchor, ArrangeOptions, Board, BoardController, Camera, Item, Kind, Layer, PluginBridge, PluginBuiltinCardDef, PluginCardDecoratorDef, PluginCardDef, PluginCommandDef, PluginContext, PluginCreateActionDef, PluginHost, PluginManifest, PluginOverlayDef, PluginPanelDef, PluginSettingsSectionDef, PluginShortcutDef, PluginToolDef, PluginViewDef, Pt, SettingsUI, ShellElements, Size };
 import { anchorPoint, arrangeItems, AUDIO_H, AUDIO_TRANSCRIPT_HIDDEN_H, AUDIO_TRANSCRIPT_SHOWN_H, boardGet, centre, checklistProgress, clippedEnds, colourDataPatch, domainOf, elide, escapeHtml, fitCamera, itemBounds, itemRotation, parseHex, rectCrossing, rectFromPoints, renderMarkdownHtml, rotatePoint, segmentIntersectsRect, select, setChecklistDone, tileColorFor, tint, toggleTaskLine } from "../backend/model";
-import { cardDecorators, cards, commands, CORE_EVENTS, createActions, listeners, loaded, overlays, panels, settingsSections, shell, shortcuts, tools, views } from "./host-state";
+import { cardDecorators, cards, commands, CORE_EVENTS, createActions, listeners, loaded, overlays, panels, settingsSections, shell, shortcuts, tools, views, type LoadedPlugin } from "./host-state";
 import { applySavedPanelSettings, bindPanelDeps, deactivateMissingActivePanel, deactivatePanelIfActive, ensureResizeHandle, isPanelActive as isPanelActiveKey, registerPanel, setActivePanel, updatePanelDock, wirePanelsToggle } from "./host-panels";
 import { bindViewDeps, getActiveView, refreshActiveView, registerView, renderViewSwitcher, setActiveView } from "./host-views";
 import { bindCardDeps, domId, getCardRenderer, handlePluginCardAction, handlePluginCardDoubleClick, isPluginCard, listPluginCommands, getPluginTool, registerBuiltinCard, runPluginCommand, syncPluginToolButtons } from "./host-cards";
@@ -39,6 +39,11 @@ let host: PluginHost | null = null;
 let bridge: PluginBridge | null = null;
 let toolButtonsSynced = false;
 let pluginsReady = false;
+// In-flight toggles, one chain per plugin: a second toggle
+// for the same plugin waits for the first to settle (see
+// setPluginEnabled). One entry per plugin id; the map is
+// bounded by the plugin count.
+const toggleChains = new Map<string, Promise<void>>();
 
 export function registerShellElements(els: Partial<ShellElements>): void {
   Object.assign(shell, els);
@@ -1612,7 +1617,22 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<vo
   // or write a persisted enabled state for a plugin that is
   // not on disk.
   if (lp.trial) return;
-  await bridge.setPluginEnabled(id, enabled);
+  // Toggles for one plugin run one after the other: the
+  // second waits for the first to settle. Two toggles
+  // interleaved at the persist await inverted the outcome —
+  // a disable landing while an enable was still persisting
+  // skipped its deactivate (nothing was active yet) and the
+  // enable then activated a plugin the map says is off, and
+  // the mirror left the map saying on while the plugin was off.
+  const prev = toggleChains.get(id) ?? Promise.resolve();
+  const run = prev.then(() => togglePluginEnabled(lp, enabled));
+  // A failed toggle must not break the chain for later ones.
+  toggleChains.set(id, run.catch(() => undefined));
+  await run;
+}
+
+async function togglePluginEnabled(lp: LoadedPlugin, enabled: boolean): Promise<void> {
+  await bridge!.setPluginEnabled(lp.manifest.id, enabled);
   lp.manifest.enabled = enabled;
   if (enabled && !lp.active) {
     // A previously failed plugin gets one retry on re-enable; a
@@ -1626,7 +1646,7 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<vo
   } else if (!enabled && lp.active) {
     await deactivatePlugin(lp.manifest);
   }
-  host.render();
+  host!.render();
 }
 
 // Re-scan for plugins installed since startup, and activate

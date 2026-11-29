@@ -493,7 +493,26 @@ export function createDrops(ctx: DropsContext): Drops {
     await Promise.all(jobs);
   }
 
+  // One refresh per source at a time: a second refresh of
+  // the same file waits for the first to settle, then
+  // re-reads the group's current cards and stat — so it
+  // removes the first run's fresh cards instead of adding a
+  // second set beside them. Without this, two overlapping
+  // refreshes (a file edited twice, or the two
+  // refreshStaleSources loops on load) each captured the old
+  // members and both added their rebuild, duplicating the
+  // group. A newer stat still lands: the chained run
+  // re-checks the stat after the first run recorded its own.
+  const refreshSourceInFlight = new Map<string, Promise<void>>();
   async function refreshSource(path: string, stat: { exists: boolean; size: number; mtimeMs: number }): Promise<void> {
+    const prev = refreshSourceInFlight.get(path) ?? Promise.resolve();
+    const run = prev.then(() => refreshSourceInner(path, stat));
+    // A failed refresh must not break the chain for later ones.
+    refreshSourceInFlight.set(path, run.catch(() => undefined));
+    return run;
+  }
+
+  async function refreshSourceInner(path: string, stat: { exists: boolean; size: number; mtimeMs: number }): Promise<void> {
     // The board the refresh started on: the user may switch
     // boards while the file is read and parsed, and the new
     // cards must land on the board they were refreshed for.
