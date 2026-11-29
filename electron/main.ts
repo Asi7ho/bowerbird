@@ -20,7 +20,7 @@ import { clearRecovery, clearRecoveryIfMatches, readRecovery, recoveryDiffers, w
 import { createExport, resolveBoardAssetPaths } from "./export";
 import { handleAppFileRequest, MIME } from "./appFile";
 import * as context from "./context";
-import { isPrivateHost, linkHref, metaContent, readCappedText, resolveHttpUrl, tagContent } from "./link-preview";
+import { fetchPublic, isPrivateHost, linkHref, metaContent, readCappedText, resolveHttpUrl, tagContent } from "./link-preview";
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
@@ -1343,28 +1343,15 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("bowerbird:fetch-preview", async (_event, url: string) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Error("preview URL is not a valid URL");
-    }
-    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || isPrivateHost(parsed.hostname)) {
-      throw new Error("preview URL is not a public web address");
-    }
-    const res = await fetch(url, {
+    // Redirects are followed hop by hop in fetchPublic, which
+    // validates each target BEFORE the request goes out: the
+    // old code let fetch follow them and only checked where it
+    // landed, by which time a 307/308 had already reached a
+    // private host.
+    const res = await fetchPublic(url, fetch, {
       headers: { "User-Agent": "Bowerbird/0.1" },
-      signal: AbortSignal.timeout(6000),
+      timeoutMs: 6000,
     });
-    // fetch follows redirects, so a public URL could redirect
-    // to a private one; check where it actually landed too.
-    try {
-      if (res.url && isPrivateHost(new URL(res.url).hostname)) {
-        throw new Error("preview URL redirected to a private address");
-      }
-    } catch (e) {
-      if (e instanceof Error && e.message.includes("private address")) throw e;
-    }
     // Read at most 300 KB: the meta tags sit at the top of the
     // document, and a hostile page must not OOM the main
     // process with a multi-GB body that only gets sliced after.

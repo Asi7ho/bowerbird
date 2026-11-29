@@ -166,6 +166,54 @@ export function isPrivateHost(host: string): boolean {
   return false;
 }
 
+// Fetch a URL, following redirects only to public http(s)
+// addresses. Every hop is validated BEFORE the request goes
+// out: fetch's built-in redirect following only reports where
+// it landed afterwards, so a 307/308 to a private host would
+// already have delivered the request by the time the check
+// runs. The fetch implementation is a parameter so the hop
+// validation is unit-testable without the network.
+export async function fetchPublic(
+  startUrl: string,
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
+  opts: { maxRedirects?: number; timeoutMs?: number; headers?: Record<string, string> } = {},
+): Promise<Response> {
+  const maxRedirects = opts.maxRedirects ?? 5;
+  let current = startUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    let parsed: URL;
+    try {
+      parsed = new URL(current);
+    } catch {
+      throw new Error("preview URL is not a valid URL");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(hop === 0 ? "preview URL is not a public web address" : "preview URL redirected to a non-http address");
+    }
+    if (isPrivateHost(parsed.hostname)) {
+      throw new Error(hop === 0 ? "preview URL is not a public web address" : "preview URL redirected to a private address");
+    }
+    const res = await fetchImpl(current, {
+      headers: opts.headers,
+      signal: opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined,
+      redirect: "manual",
+    });
+    if (res.status !== 301 && res.status !== 302 && res.status !== 303 && res.status !== 307 && res.status !== 308) return res;
+    const location = res.headers.get("location");
+    if (!location) return res;
+    // A refused hop must not leave its body unread: cancel it
+    // so the socket does not linger.
+    try { await res.body?.cancel(); } catch { /* already gone */ }
+    if (hop === maxRedirects) throw new Error("preview URL redirected too many times");
+    try {
+      current = new URL(location, current).href;
+    } catch {
+      throw new Error("preview URL is not a valid URL");
+    }
+  }
+  throw new Error("preview URL redirected too many times");
+}
+
 // Resolve a possibly-relative image/icon URL against the page
 // URL, and only ever hand the renderer an http(s) URL to a
 // public host: a public page can point og:image at a localhost
