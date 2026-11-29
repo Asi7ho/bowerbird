@@ -5,8 +5,8 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("bowerbird", {
   platform: process.platform,
   loadBoard: () => ipcRenderer.invoke("bowerbird:load-board"),
-  saveBoard: (json: string) => ipcRenderer.invoke("bowerbird:save-board", json),
-  saveBoardSync: (json: string) => ipcRenderer.sendSync("bowerbird:save-board-sync", json),
+  saveBoard: (json: string, boardDir: string) => ipcRenderer.invoke("bowerbird:save-board", json, boardDir),
+  saveBoardSync: (json: string, boardDir: string) => ipcRenderer.sendSync("bowerbird:save-board-sync", json, boardDir),
   onExternalBoardChange: (cb: () => void) => { ipcRenderer.on("bowerbird:board-changed-external", () => cb()); },
   setWatchedSources: (paths: string[]) => ipcRenderer.invoke("bowerbird:set-watched-sources", paths),
   onSourceChanged: (cb: (ev: { path: string; exists: boolean; size: number; mtimeMs: number }) => void) => { ipcRenderer.on("bowerbird:source-changed", (_event, ev) => cb(ev)); },

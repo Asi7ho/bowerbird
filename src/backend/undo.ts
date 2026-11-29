@@ -24,6 +24,10 @@ interface UndoState {
 
 interface UndoContext {
   getBoard(): Board;
+  // The folder of the board the store is saving: a save
+  // is bound to the board it was taken from, so it is
+  // read at dispatch, not when the write lands.
+  boardDir(): string;
   getSelected(): number[];
   setSelected(ids: number[]): void;
   clearEditing(): void;
@@ -138,7 +142,7 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
       api.recoveryWriteSync(boardJson);
     } catch { /* the save below still proceeds */ }
     savesInFlight++;
-    api.saveBoard(boardJson).then(
+    api.saveBoard(boardJson, ctx.boardDir()).then(
       (ok) => {
         // A refused save — an external writer changed the file,
         // or the board is absurdly large — is a failure too:
@@ -202,7 +206,7 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
     } catch { /* the save below still proceeds */ }
     let ok = false;
     try {
-      ok = api.saveBoardSync(boardJson);
+      ok = api.saveBoardSync(boardJson, ctx.boardDir());
     } catch {
       return false;
     }

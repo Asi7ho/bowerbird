@@ -394,7 +394,7 @@ export interface PluginShortcutDef {
 export interface PluginBridge {
   platform: string;
   fileUrl(path: string): string;
-  saveBoardSync(json: string): boolean;
+  saveBoardSync(json: string, boardDir: string): boolean;
   embedFile(path: string): Promise<string>;
   embedFileBytes(name: string, data: ArrayBuffer | Uint8Array): Promise<string>;
   readTextFile(path: string): Promise<string>;

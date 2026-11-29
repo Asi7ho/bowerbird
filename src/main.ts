@@ -168,6 +168,7 @@ C.cards = createCardRenderer({
 // and refresh the Settings canvas controls after an undo.
 C.undoStore = createUndoStore({
   getBoard: () => C.board,
+  boardDir: () => C.boardDir,
   getSelected: () => C.selected,
   setSelected: (ids) => { C.selected = ids; },
   clearEditing: () => { boardClearEditing(); },

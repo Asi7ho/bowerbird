@@ -34,6 +34,7 @@ describe("createUndoStore", () => {
   let saveBoardSync: ReturnType<typeof vi.fn>;
   let ctx: {
     getBoard: () => Board;
+    boardDir: () => string;
     getSelected: () => number[];
     setSelected: (ids: number[]) => void;
     clearEditing: () => void;
@@ -60,6 +61,7 @@ describe("createUndoStore", () => {
     });
     ctx = {
       getBoard: () => board,
+      boardDir: () => "/test-board",
       getSelected: () => selected,
       setSelected: (ids: number[]) => {
         selected = ids;
@@ -203,6 +205,15 @@ describe("createUndoStore", () => {
     expect(store.canUndo()).toBe(false);
   });
 
+  it("a save names the board folder it was taken from", async () => {
+    board.items.push(textItem(1, "hello"));
+    board.next_id = 2;
+    store.save();
+    expect(saveBoard).toHaveBeenCalledTimes(1);
+    expect(saveBoard).toHaveBeenCalledWith(JSON.stringify(board), "/test-board");
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
   it("a refused save retries on the next save instead of skipping", async () => {
     const bridge = (window as unknown as { bowerbird: { recoveryWriteSync: ReturnType<typeof vi.fn>; recoveryClear: ReturnType<typeof vi.fn> } }).bowerbird;
     saveBoard.mockResolvedValueOnce(false);
@@ -253,7 +264,7 @@ describe("createUndoStore", () => {
     board.next_id = 2;
     expect(store.saveSync()).toBe(true);
     expect(saveBoardSync).toHaveBeenCalledTimes(1);
-    expect(saveBoardSync).toHaveBeenCalledWith(JSON.stringify(board));
+    expect(saveBoardSync).toHaveBeenCalledWith(JSON.stringify(board), "/test-board");
   });
 
   it("saveSync does not write a board that did not change", async () => {
@@ -285,7 +296,7 @@ describe("createUndoStore", () => {
     store.save();
     expect(store.saveSync()).toBe(true);
     expect(saveBoardSync).toHaveBeenCalledTimes(1);
-    expect(saveBoardSync).toHaveBeenCalledWith(JSON.stringify(board));
+    expect(saveBoardSync).toHaveBeenCalledWith(JSON.stringify(board), "/test-board");
     // Once the async save lands, the flush has nothing to do.
     resolveSave(true);
     await pending;
@@ -299,7 +310,7 @@ describe("createUndoStore", () => {
     board.camera = { x: 10, y: 20, zoom: 1.5 };
     expect(store.saveSync()).toBe(true);
     expect(saveBoardSync).toHaveBeenCalledTimes(1);
-    expect(saveBoardSync).toHaveBeenCalledWith(JSON.stringify(board));
+    expect(saveBoardSync).toHaveBeenCalledWith(JSON.stringify(board), "/test-board");
   });
 
   it("saveSync does not throw when the bridge has no saveBoardSync", () => {
