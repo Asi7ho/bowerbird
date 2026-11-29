@@ -3,7 +3,7 @@
   "name": "AI Chat",
   "version": "1.2.0",
   "apiVersion": "2",
-  "description": "Chat with an AI. Ask anything, or describe a plugin and it will build it.",
+  "description": "Chat with an AI, or describe a plugin and it will build it.",
   "permissions": [
     "storage",
     "plugins:install",
