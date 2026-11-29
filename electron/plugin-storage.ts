@@ -18,6 +18,19 @@ import {
 } from "./secure-store";
 
 export type { SecureEntry, SecureStore } from "./secure-store";
+export { ownValue, setOwnValue } from "./secure-store";
+
+// A single stored value is capped so one plugin cannot
+// grow plugin-storage.json without bound: a chat history
+// or a palette list is kilobytes, so 1 MB is far above
+// anything the bundled plugins store.
+export const MAX_PLUGIN_STORAGE_VALUE_BYTES = 1024 * 1024;
+// The file itself gets a second cap: many keys of 1 MB
+// would still grow it without bound, so a write that would
+// push the file past its cap is refused — while a write that
+// shrinks it still lands, so an over-cap file can always be
+// brought back down.
+export const MAX_PLUGIN_STORAGE_FILE_BYTES = 10 * 1024 * 1024;
 
 export function pluginCandidates(): Array<{ dir: string; source: "user" | "bundled" }> {
   const out: Array<{ dir: string; source: "user" | "bundled" }> = [];
@@ -85,8 +98,15 @@ export function loadPluginStorage(): Record<string, Record<string, unknown>> {
 export function savePluginStorage(data: Record<string, Record<string, unknown>>): void {
   const file = pluginStoragePath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text = JSON.stringify(data);
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MAX_PLUGIN_STORAGE_FILE_BYTES) {
+    let oldSize = 0;
+    try { oldSize = fs.statSync(file).size; } catch { /* no file yet */ }
+    if (bytes > oldSize) throw new Error("plugin storage exceeds 10 MB");
+  }
   const tmp = file + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
 }
 

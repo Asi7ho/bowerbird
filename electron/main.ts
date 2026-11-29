@@ -20,11 +20,11 @@ import { clearRecovery, clearRecoveryIfMatches, readRecovery, recoveryDiffers, w
 import { createExport, resolveBoardAssetPaths } from "./export";
 import { handleAppFileRequest, MIME } from "./appFile";
 import * as context from "./context";
-import { isPrivateHost, linkHref, metaContent, readCappedText, tagContent } from "./link-preview";
+import { fetchPublic, isPrivateHost, linkHref, metaContent, readCappedText, resolveHttpUrl, tagContent } from "./link-preview";
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
-import { loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, writeSecureValue } from "./plugin-storage";
+import { MAX_PLUGIN_STORAGE_VALUE_BYTES, loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, ownValue, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, setOwnValue, writeSecureValue } from "./plugin-storage";
 // The plugin TypeScript transpiler, bundled into electron-dist at
 // build time (scripts/bundle-sucrase.mjs). The packaged app ships
 // no node_modules, so the transpiler is a file inside electron-dist.
@@ -743,6 +743,10 @@ async function migrateSecureStoreAtStartup(): Promise<void> {
   }
 }
 
+// The context index is capped by total size: the renderer
+// hands the whole index over IPC, and an unbounded one must
+// not be written to disk. 10 MB is far above a real index.
+const MAX_CONTEXT_INDEX_BYTES = 10 * 1024 * 1024;
 
 // ---------------------------------------------------------------- IPC
 
@@ -1321,12 +1325,18 @@ function registerIpc(): void {
     if (typeof dir === "string" && dir !== "" && path.resolve(dir) !== path.resolve(boardDir())) return false;
     try {
       const file = path.join(boardDir(), "context-index.json");
+      const text = JSON.stringify(index);
+      // The renderer hands the whole index over IPC: refuse
+      // an unbounded one rather than writing it to disk. A
+      // refused save only costs a re-index next launch — the
+      // in-memory index keeps working for this session.
+      if (Buffer.byteLength(text, "utf8") > MAX_CONTEXT_INDEX_BYTES) return false;
       // Write to a temp file, then rename: a crash or
       // full disk during a direct write leaves a
       // truncated index, which forces a full reindex
       // next launch. A rename is atomic on one volume.
       const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(index));
+      fs.writeFileSync(tmp, text);
       fs.renameSync(tmp, file);
       return true;
     } catch { return false; }
@@ -1343,47 +1353,24 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("bowerbird:fetch-preview", async (_event, url: string) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Error("preview URL is not a valid URL");
-    }
-    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || isPrivateHost(parsed.hostname)) {
-      throw new Error("preview URL is not a public web address");
-    }
-    const res = await fetch(url, {
+    // Redirects are followed hop by hop in fetchPublic, which
+    // validates each target BEFORE the request goes out: the
+    // old code let fetch follow them and only checked where it
+    // landed, by which time a 307/308 had already reached a
+    // private host.
+    const res = await fetchPublic(url, fetch, {
       headers: { "User-Agent": "Bowerbird/0.1" },
-      signal: AbortSignal.timeout(6000),
+      timeoutMs: 6000,
     });
-    // fetch follows redirects, so a public URL could redirect
-    // to a private one; check where it actually landed too.
-    try {
-      if (res.url && isPrivateHost(new URL(res.url).hostname)) {
-        throw new Error("preview URL redirected to a private address");
-      }
-    } catch (e) {
-      if (e instanceof Error && e.message.includes("private address")) throw e;
-    }
     // Read at most 300 KB: the meta tags sit at the top of the
     // document, and a hostile page must not OOM the main
     // process with a multi-GB body that only gets sliced after.
     const { text } = await readCappedText(res, 300000);
-    // Resolve a possibly-relative image/icon URL against the page URL,
-    // and only ever hand the renderer an http(s) URL.
-    const resolveHttp = (href: string | null): string | null => {
-      if (!href) return null;
-      try {
-        const u = new URL(href, url);
-        return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
-      } catch {
-        return null;
-      }
-    };
-    const image = resolveHttp(
-      metaContent(text, "og:image") || metaContent(text, "twitter:image") || metaContent(text, "og:image:secure_url")
+    const image = resolveHttpUrl(
+      metaContent(text, "og:image") || metaContent(text, "twitter:image") || metaContent(text, "og:image:secure_url"),
+      url
     );
-    let icon = resolveHttp(linkHref(text, ["icon", "apple-touch-icon"]));
+    let icon = resolveHttpUrl(linkHref(text, ["icon", "apple-touch-icon"]), url);
     if (!icon) {
       try {
         icon = `https://${new URL(url).hostname}/favicon.ico`;
@@ -1408,8 +1395,24 @@ function registerIpc(): void {
     // FEEDBACK_EMAIL in src/ui/settings.ts — so nothing else can
     // use the channel to open a compose window. Opening a
     // composer sends nothing by itself; the tester still
-    // presses Send in their mail app.
-    if (target.startsWith("mailto:wren7762@gmail.com?")) return shell.openExternal(target);
+    // presses Send in their mail app. The query is parsed,
+    // not prefix-checked: a bare prefix would let any plugin
+    // add cc/bcc recipients to a compose window sent from the
+    // user's mail account, and the feedback box only ever
+    // sends subject + body.
+    if (/^mailto:/i.test(target)) {
+      let mailto: URL;
+      try {
+        mailto = new URL(target);
+      } catch {
+        throw new Error("not a valid mailto address");
+      }
+      const params = [...mailto.searchParams.keys()];
+      if (mailto.pathname !== "wren7762@gmail.com" || params.some((k) => k !== "subject" && k !== "body")) {
+        throw new Error("not the feedback address");
+      }
+      return shell.openExternal(target);
+    }
     // Local files: only board-local files (see isBoardLocal).
     // A file:// URL is unwrapped first, so file:///etc/passwd
     // does not slip past the check as a non-https string.
@@ -1828,19 +1831,22 @@ function registerIpc(): void {
   });
   ipcMain.handle("bowerbird:plugin-storage-get", (_event, pluginId: string, key: string) => {
     const data = loadPluginStorage();
-    const per = data[pluginId];
-    return per && typeof per === "object" ? (per[key] ?? null) : null;
+    const per = ownValue(data, pluginId);
+    return per && typeof per === "object" ? (ownValue(per, key) ?? null) : null;
   });
   ipcMain.handle("bowerbird:plugin-storage-set", (_event, pluginId: string, key: string, value: unknown) => {
+    if (Buffer.byteLength(JSON.stringify(value) ?? "", "utf8") > MAX_PLUGIN_STORAGE_VALUE_BYTES) {
+      throw new Error("plugin storage value exceeds 1 MB");
+    }
     const data = loadPluginStorage();
-    let per = data[pluginId];
-    if (!per || typeof per !== "object") { per = {}; data[pluginId] = per; }
-    per[key] = value;
+    let per = ownValue(data, pluginId);
+    if (!per || typeof per !== "object") { per = {}; setOwnValue(data, pluginId, per); }
+    setOwnValue(per, key, value);
     savePluginStorage(data);
   });
   ipcMain.handle("bowerbird:plugin-storage-delete", (_event, pluginId: string, key: string) => {
     const data = loadPluginStorage();
-    const per = data[pluginId];
+    const per = ownValue(data, pluginId);
     if (per && typeof per === "object") {
       delete per[key];
       savePluginStorage(data);
@@ -1864,7 +1870,7 @@ function registerIpc(): void {
   ipcMain.handle("bowerbird:secure-storage-delete", (_event, pluginId: string, key: string) => {
     if (pluginId === "ai" && key === "apiKey") throw new Error("the AI key is managed through ai-set-key");
     const data = loadSecureStorage();
-    const per = data[pluginId];
+    const per = ownValue(data, pluginId);
     if (per && typeof per === "object") {
       delete per[key];
       saveSecureStorage(data);

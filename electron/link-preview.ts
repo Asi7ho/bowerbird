@@ -109,14 +109,21 @@ export function isPrivateHost(host: string): boolean {
   // WHATWG URL returns IPv6 hostnames bracketed ("[::1]"), so
   // strip the brackets or the IPv6 checks below never match.
   if (h.startsWith("[") && h.endsWith("]")) h = h.slice(1, -1);
-  if (!h || h === "localhost" || h.endsWith(".local") || h === "0.0.0.0") return true;
+  // Loopback by name: *.localhost resolves to 127.0.0.1 on
+  // macOS and systemd, and localhost.localdomain sits in
+  // /etc/hosts on many Linux systems.
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h === "localhost.localdomain" || h.endsWith(".local") || h === "0.0.0.0") return true;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 0) return true;
     if (a === 10) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 127 || (a === 169 && b === 254)) return true;
+    // CGNAT 100.64.0.0/10 — not RFC 1918, but the ISP's
+    // internal network, not a public web address.
+    if (a === 100 && b >= 64 && b <= 127) return true;
     return false;
   }
   if (h === "::1" || h.startsWith("fe80:")) return true;
@@ -128,28 +135,99 @@ export function isPrivateHost(host: string): boolean {
   // IPv4-mapped IPv6: WHATWG URL returns the embedded address
   // in hex ("::ffff:7f00:1" for 127.0.0.1), so the dotted
   // ::ffff: checks never see it. Decode the first hextet:
-  // 7f00-7fff is 127.x, 0a00-0aff is 10.x, ac10-ac1f is
-  // 172.16-31, c0a8 is 192.168, a9fe is 169.254.
+  // 0000-00ff is 0.x, 7f00-7fff is 127.x, 0a00-0aff is 10.x,
+  // ac10-ac1f is 172.16-31, 6440-647f is 100.64-127, c0a8 is
+  // 192.168, a9fe is 169.254.
   if (h.startsWith("::ffff:")) {
     const rest = h.slice("::ffff:".length);
     if (rest.includes(".")) {
       const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(rest);
       if (!m) return false;
       const [a, b] = [Number(m[1]), Number(m[2])];
+      if (a === 0) return true;
       if (a === 10) return true;
       if (a === 172 && b >= 16 && b <= 31) return true;
       if (a === 192 && b === 168) return true;
       if (a === 127 || (a === 169 && b === 254)) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
       return false;
     }
     const first = Number.parseInt(rest.split(":")[0] || "", 16);
     if (Number.isNaN(first)) return false;
+    if (first >= 0x0000 && first <= 0x00ff) return true;
     if (first >= 0x7f00 && first <= 0x7fff) return true;
     if (first >= 0x0a00 && first <= 0x0aff) return true;
     if (first >= 0xac10 && first <= 0xac1f) return true;
+    if (first >= 0x6440 && first <= 0x647f) return true;
     if (first === 0xc0a8) return true;
     if (first === 0xa9fe) return true;
     return false;
   }
   return false;
+}
+
+// Fetch a URL, following redirects only to public http(s)
+// addresses. Every hop is validated BEFORE the request goes
+// out: fetch's built-in redirect following only reports where
+// it landed afterwards, so a 307/308 to a private host would
+// already have delivered the request by the time the check
+// runs. The fetch implementation is a parameter so the hop
+// validation is unit-testable without the network.
+export async function fetchPublic(
+  startUrl: string,
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
+  opts: { maxRedirects?: number; timeoutMs?: number; headers?: Record<string, string> } = {},
+): Promise<Response> {
+  const maxRedirects = opts.maxRedirects ?? 5;
+  let current = startUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    let parsed: URL;
+    try {
+      parsed = new URL(current);
+    } catch {
+      throw new Error("preview URL is not a valid URL");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(hop === 0 ? "preview URL is not a public web address" : "preview URL redirected to a non-http address");
+    }
+    if (isPrivateHost(parsed.hostname)) {
+      throw new Error(hop === 0 ? "preview URL is not a public web address" : "preview URL redirected to a private address");
+    }
+    const res = await fetchImpl(current, {
+      headers: opts.headers,
+      signal: opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined,
+      redirect: "manual",
+    });
+    if (res.status !== 301 && res.status !== 302 && res.status !== 303 && res.status !== 307 && res.status !== 308) return res;
+    const location = res.headers.get("location");
+    if (!location) return res;
+    // A refused hop must not leave its body unread: cancel it
+    // so the socket does not linger.
+    try { await res.body?.cancel(); } catch { /* already gone */ }
+    if (hop === maxRedirects) throw new Error("preview URL redirected too many times");
+    try {
+      current = new URL(location, current).href;
+    } catch {
+      throw new Error("preview URL is not a valid URL");
+    }
+  }
+  throw new Error("preview URL redirected too many times");
+}
+
+// Resolve a possibly-relative image/icon URL against the page
+// URL, and only ever hand the renderer an http(s) URL to a
+// public host: a public page can point og:image at a localhost
+// or link-local address, and the renderer fetches it on every
+// card render. The page URL itself was already gated; the
+// image host was not.
+export function resolveHttpUrl(href: string | null, base: string): string | null {
+  if (!href) return null;
+  try {
+    const u = new URL(href, base);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (isPrivateHost(u.hostname)) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
 }

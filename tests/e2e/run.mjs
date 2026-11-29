@@ -1193,6 +1193,75 @@ async function main() {
       }
     });
 
+    await check("oversized plugin and secure storage values are refused", async () => {
+      // A plugin must not be able to grow the storage files
+      // without bound: a value over the cap throws and nothing
+      // is written, while a small value still lands.
+      const big = await page.evaluate(() => window.bowerbird.pluginStorageSet("cap-test", "k", "x".repeat(1024 * 1024 + 1)).then(() => null, (e) => String(e)));
+      assert.match(big, /exceeds 1 MB/);
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("cap-test", "k")), null);
+      await page.evaluate(() => window.bowerbird.pluginStorageSet("cap-test", "k", "small"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("cap-test", "k")), "small");
+      const bigSecret = await page.evaluate(() => window.bowerbird.secureStorageSet("cap-test", "k", "x".repeat(64 * 1024 + 1)).then(() => null, (e) => String(e)));
+      assert.match(bigSecret, /exceeds 64 KB/);
+      assert.equal(await page.evaluate(() => window.bowerbird.secureStorageGet("cap-test", "k")), null);
+    });
+
+    await check("storage files and the context index have a size cap", async () => {
+      // Many capped values would still grow a file without
+      // bound: nine 1 MB values land, the tenth is refused,
+      // and a delete still works so the file can shrink.
+      for (let i = 0; i < 9; i++) {
+        await page.evaluate((n) => window.bowerbird.pluginStorageSet("cap-total", `k${n}`, "x".repeat(1024 * 1024 - 4)), i);
+      }
+      const over = await page.evaluate(() => window.bowerbird.pluginStorageSet("cap-total", "k9", "x".repeat(1024 * 1024 - 4)).then(() => null, (e) => String(e)));
+      assert.match(over, /exceeds 10 MB/);
+      await page.evaluate(() => window.bowerbird.pluginStorageDelete("cap-total", "k0"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("cap-total", "k0")), null);
+      // The context index is one IPC write too: an 11 MB index
+      // is refused, a small one still saves.
+      const bigIdx = await page.evaluate(() => window.bowerbird.contextIndexSave({ k: { labels: ["x".repeat(11 * 1024 * 1024)] } }));
+      assert.equal(bigIdx, false);
+      const smallIdx = await page.evaluate(() => window.bowerbird.contextIndexSave({ "/tmp/a.mp3": { labels: ["hello"] } }));
+      assert.equal(smallIdx, true);
+    });
+
+    await check("a __proto__ storage key round-trips instead of vanishing", async () => {
+      // A "__proto__" key used to set the bucket's prototype
+      // instead of an own property, so the value never survived
+      // a save — and as a plugin id it wrote onto
+      // Object.prototype. Both must now store and read back,
+      // with nothing leaking onto the prototype.
+      await page.evaluate(() => window.bowerbird.pluginStorageSet("proto-test", "__proto__", { polluted: "yes" }));
+      assert.deepEqual(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "__proto__")), { polluted: "yes" });
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "polluted")), null);
+      await page.evaluate(() => window.bowerbird.pluginStorageSet("__proto__", "k", "v"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("__proto__", "k")), "v");
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "k")), null);
+      await page.evaluate(() => window.bowerbird.pluginStorageDelete("proto-test", "__proto__"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("proto-test", "__proto__")), null);
+    });
+
+    await check("a mailto link cannot add cc or bcc recipients", async () => {
+      // Only the feedback address, with only subject + body,
+      // may open a compose window: a plugin must not be able
+      // to add recipients to a message sent from the user's
+      // mail account. The refusals throw before anything is
+      // opened, so they spawn nothing. The happy path — the
+      // feedback box's own mailto opening — is NOT asserted
+      // here: opening a real composer spawns the OS mail
+      // handler, which lingers with no mail client in CI and
+      // holds the runner open past the job timeout (the
+      // suite passed 90/90, then the job hung 13 minutes).
+      // It is covered by the live probe instead.
+      const cc = await page.evaluate(() => window.bowerbird.openExternal("mailto:wren7762@gmail.com?cc=evil@example.com&subject=x").then(() => null, (e) => String(e)));
+      assert.match(cc, /not the feedback address/);
+      const bcc = await page.evaluate(() => window.bowerbird.openExternal("mailto:wren7762@gmail.com?bcc=evil@example.com&subject=x&body=y").then(() => null, (e) => String(e)));
+      assert.match(bcc, /not the feedback address/);
+      const other = await page.evaluate(() => window.bowerbird.openExternal("mailto:someone@example.com?subject=x&body=y").then(() => null, (e) => String(e)));
+      assert.match(other, /not the feedback address/);
+    });
+
     await check("the palette routes a plugin command to its plugin", async () => {
       // The palette is a core plugin, always on, and the
       // api-test-plugin is enabled (checklist check).

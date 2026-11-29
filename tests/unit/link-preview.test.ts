@@ -5,10 +5,12 @@
 import { describe, expect, it } from "vitest";
 import {
   decodeEntities,
+  fetchPublic,
   isPrivateHost,
   linkHref,
   metaContent,
   readCappedText,
+  resolveHttpUrl,
   tagContent,
 } from "../../electron/link-preview";
 
@@ -34,6 +36,12 @@ describe("isPrivateHost", () => {
     ["192.168.1.1", true],
     ["169.254.1.1", true],
     ["0.0.0.0", true],
+    ["0.1.2.3", true],
+    ["100.64.0.1", true],
+    ["100.127.255.255", true],
+    ["100.128.0.1", false],
+    ["app.localhost", true],
+    ["localhost.localdomain", true],
     ["8.8.8.8", false],
     ["93.184.216.34", false],
     ["example.com", false],
@@ -58,6 +66,8 @@ describe("isPrivateHost", () => {
     expect(isPrivateHost(hostOf("http://[::ffff:0a00:1]/"))).toBe(true);
     expect(isPrivateHost(hostOf("http://[::ffff:c0a8:101]/"))).toBe(true);
     expect(isPrivateHost(hostOf("http://[::ffff:808:808]/"))).toBe(false);
+    expect(isPrivateHost(hostOf("http://[::ffff:6440:1]/"))).toBe(true);
+    expect(isPrivateHost(hostOf("http://[::ffff:0:1]/"))).toBe(true);
   });
 
   it("catches hex, octal and decimal IPv4, which the URL parser normalises", () => {
@@ -120,5 +130,95 @@ describe("linkHref", () => {
     expect(linkHref(html, ["icon", "apple-touch-icon"])).toBe("/favicon.ico");
     expect(linkHref(html, ["apple-touch-icon"])).toBe("/touch.png");
     expect(linkHref(html, ["manifest"])).toBeNull();
+  });
+});
+
+describe("resolveHttpUrl", () => {
+  const page = "https://example.com/page";
+  it("keeps a public image URL and resolves a relative one", () => {
+    expect(resolveHttpUrl("https://cdn.example.com/i.png", page)).toBe("https://cdn.example.com/i.png");
+    expect(resolveHttpUrl("/i.png", page)).toBe("https://example.com/i.png");
+  });
+  it("drops an image URL pointing at a private host", () => {
+    expect(resolveHttpUrl("http://127.0.0.1:8080/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("http://localhost/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("http://169.254.169.254/latest/meta-data/", page)).toBeNull();
+    expect(resolveHttpUrl("http://192.168.1.1/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("//10.0.0.5/i.png", page)).toBeNull();
+  });
+  it("drops non-http schemes and unparseable URLs", () => {
+    expect(resolveHttpUrl("ftp://example.com/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("javascript:alert(1)", page)).toBeNull();
+    expect(resolveHttpUrl("data:image/png;base64,AAA", page)).toBeNull();
+    expect(resolveHttpUrl("http://[::1", page)).toBeNull();
+    expect(resolveHttpUrl(null, page)).toBeNull();
+  });
+});
+
+describe("fetchPublic", () => {
+  // A stub fetch that answers from a script and records every
+  // URL it was actually asked for — the proof that a refused
+  // hop is never requested.
+  function stub(responses: Array<{ status: number; location?: string; body?: string }>) {
+    const calls: string[] = [];
+    const impl = async (input: string, _init?: RequestInit): Promise<Response> => {
+      calls.push(input);
+      const next = responses.shift() ?? { status: 200, body: "" };
+      return new Response(next.body ?? "", {
+        status: next.status,
+        headers: next.location ? { location: next.location } : {},
+      });
+    };
+    return { impl, calls };
+  }
+
+  it("follows public redirects and returns the final response", async () => {
+    const { impl, calls } = stub([
+      { status: 301, location: "https://example.com/b" },
+      { status: 302, location: "/c" },
+      { status: 200, body: "done" },
+    ]);
+    const res = await fetchPublic("https://example.com/a", impl);
+    expect(res.status).toBe(200);
+    await expect(res.text()).resolves.toBe("done");
+    expect(calls).toEqual(["https://example.com/a", "https://example.com/b", "https://example.com/c"]);
+  });
+
+  it("refuses a redirect to a private host without requesting it", async () => {
+    const { impl, calls } = stub([{ status: 307, location: "http://127.0.0.1/secret" }]);
+    await expect(fetchPublic("https://example.com/a", impl)).rejects.toThrow("redirected to a private address");
+    expect(calls).toEqual(["https://example.com/a"]);
+  });
+
+  it("refuses a redirect to a non-http scheme", async () => {
+    const { impl, calls } = stub([{ status: 302, location: "ftp://example.com/x" }]);
+    await expect(fetchPublic("https://example.com/a", impl)).rejects.toThrow("redirected to a non-http address");
+    expect(calls).toEqual(["https://example.com/a"]);
+  });
+
+  it("refuses a direct private URL without fetching", async () => {
+    const { impl, calls } = stub([]);
+    await expect(fetchPublic("http://192.168.1.1/", impl)).rejects.toThrow("not a public web address");
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an unparseable URL", async () => {
+    const { impl, calls } = stub([]);
+    await expect(fetchPublic("http://[::1", impl)).rejects.toThrow("not a valid URL");
+    expect(calls).toEqual([]);
+  });
+
+  it("stops after five redirects", async () => {
+    const hops = Array.from({ length: 7 }, (_, i) => ({ status: 302, location: `https://example.com/${i + 1}` }));
+    const { impl, calls } = stub(hops);
+    await expect(fetchPublic("https://example.com/0", impl)).rejects.toThrow("redirected too many times");
+    expect(calls).toHaveLength(6);
+  });
+
+  it("returns a redirect response with nowhere to go as-is", async () => {
+    const { impl, calls } = stub([{ status: 302, body: "" }]);
+    const res = await fetchPublic("https://example.com/a", impl);
+    expect(res.status).toBe(302);
+    expect(calls).toEqual(["https://example.com/a"]);
   });
 });
