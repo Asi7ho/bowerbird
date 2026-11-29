@@ -7,7 +7,7 @@ import type { Item, PluginContext, Pt } from "bowerbird-plugin-api";
 import { KIND_SINGULAR, kindKey, moveItemToCategory } from "./items.js";
 import { updateAllDynamic } from "./render.js";
 import type { LibraryMode } from "./items.js";
-import { playLibraryAudio, seekLibAudio } from "./audio.js";
+import { bindLibAudioControls } from "./audio.js";
 
 // Board geometry lives in #board now, below the title bar:
 // its client size is the visible board, and its top edge is
@@ -54,7 +54,10 @@ function focusOnBoard(api: PluginContext, item: Item, mode: LibraryMode): void {
 
 function isMediaTarget(target: EventTarget | null): boolean {
   if (!target || !(target instanceof Element)) return false;
-  return Boolean(target.closest("video") || target.closest("input.audio-seek") || target.closest(".audio-tile"));
+  // The audio card's own controls: its play button, its
+  // timeline and its wave are all seek/play targets, never
+  // a focus or a drag start.
+  return Boolean(target.closest("video") || target.closest("button.audio-play") || target.closest("[data-audio-timeline]") || target.closest("[data-audio-wave]"));
 }
 
 export function attachCardInteractions(api: PluginContext, wrap: HTMLElement, item: Item, mode: LibraryMode): void {
@@ -66,16 +69,10 @@ export function attachCardInteractions(api: PluginContext, wrap: HTMLElement, it
     if (isMediaTarget(e.target)) return;
     focusOnBoard(api, item, mode);
   });
-  const tile = wrap.querySelector(".audio-tile");
-  if (tile) {
-    tile.addEventListener("click", () => playLibraryAudio(api, item, tile, wrap));
-  }
-  const seek = wrap.querySelector("input.audio-seek") as HTMLInputElement | null;
-  if (seek) {
-    seek.addEventListener("input", () => {
-      seekLibAudio(item.id, Number(seek.value));
-    });
-  }
+  // An audio card plays in place through its own controls
+  // (play button, timeline and wave seek); the card itself
+  // still focuses on click and duplicates on drag.
+  bindLibAudioControls(api, wrap, item);
   wrap.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || isMediaTarget(e.target)) return;
     let moved = false;
