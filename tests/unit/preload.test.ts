@@ -41,8 +41,8 @@ describe("preload bridge", () => {
   it("routes board calls to their channels", async () => {
     await bridge.loadBoard();
     expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:load-board");
-    await bridge.saveBoard("{}");
-    expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:save-board", "{}");
+    await bridge.saveBoard("{}", "main");
+    expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:save-board", "{}", "main");
     await bridge.listBoards();
     expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:list-boards");
     await bridge.createBoard("New");
@@ -73,12 +73,12 @@ describe("preload bridge", () => {
   });
 
   it("sends the synchronous calls with sendSync, not invoke", () => {
-    expect(bridge.saveBoardSync("{}")).toBe(true);
-    expect(mocks.sendSync).toHaveBeenCalledWith("bowerbird:save-board-sync", "{}");
+    expect(bridge.saveBoardSync("{}", "main")).toBe(true);
+    expect(mocks.sendSync).toHaveBeenCalledWith("bowerbird:save-board-sync", "{}", "main");
     expect(bridge.recoveryWriteSync("{}")).toBe(true);
     expect(mocks.sendSync).toHaveBeenCalledWith("bowerbird:recovery-write-sync", "{}");
-    expect(bridge.contextIndexSaveSync({})).toBe(true);
-    expect(mocks.sendSync).toHaveBeenCalledWith("bowerbird:context-index-save-sync", {});
+    expect(bridge.contextIndexSaveSync({}, "main")).toBe(true);
+    expect(mocks.sendSync).toHaveBeenCalledWith("bowerbird:context-index-save-sync", {}, "main");
   });
 
   it("sends window moves with send, not invoke", () => {
@@ -145,7 +145,7 @@ describe("preload bridge", () => {
       ["contextClassifyAudio", [new Float32Array(4)], "bowerbird:context-classify-audio", "invoke"],
       ["transcribeAudio", [new Float32Array(4)], "bowerbird:transcribe-audio", "invoke"],
       ["contextIndexLoad", [], "bowerbird:context-index-load", "invoke"],
-      ["contextIndexSave", [{}], "bowerbird:context-index-save", "invoke"],
+      ["contextIndexSave", [{}, "main"], "bowerbird:context-index-save", "invoke"],
       ["checkFile", ["/a/b.jpg"], "bowerbird:check-file", "invoke"],
       ["embedFile", ["/a/b.jpg"], "bowerbird:embed-file", "invoke"],
       ["embedFileBytes", ["b.jpg", new Uint8Array([1])], "bowerbird:embed-file-bytes", "invoke"],
@@ -178,7 +178,7 @@ describe("preload bridge", () => {
       ["listLibrary", [], "bowerbird:list-library", "invoke"],
       ["createLibraryCategory", ["Cats"], "bowerbird:create-library-category", "invoke"],
       ["moveLibraryItem", ["a.jpg", "Cats"], "bowerbird:move-library-item", "invoke"],
-      ["contextIndexSaveSync", [{}], "bowerbird:context-index-save-sync", "sendSync"],
+      ["contextIndexSaveSync", [{}, "main"], "bowerbird:context-index-save-sync", "sendSync"],
     ];
     for (const [method, args, channel, how] of rows) {
       mocks.invoke.mockClear();
