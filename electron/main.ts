@@ -20,7 +20,7 @@ import { clearRecovery, clearRecoveryIfMatches, readRecovery, recoveryDiffers, w
 import { createExport, resolveBoardAssetPaths } from "./export";
 import { handleAppFileRequest, MIME } from "./appFile";
 import * as context from "./context";
-import { isPrivateHost, linkHref, metaContent, readCappedText, tagContent } from "./link-preview";
+import { isPrivateHost, linkHref, metaContent, readCappedText, resolveHttpUrl, tagContent } from "./link-preview";
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
@@ -1369,21 +1369,11 @@ function registerIpc(): void {
     // document, and a hostile page must not OOM the main
     // process with a multi-GB body that only gets sliced after.
     const { text } = await readCappedText(res, 300000);
-    // Resolve a possibly-relative image/icon URL against the page URL,
-    // and only ever hand the renderer an http(s) URL.
-    const resolveHttp = (href: string | null): string | null => {
-      if (!href) return null;
-      try {
-        const u = new URL(href, url);
-        return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
-      } catch {
-        return null;
-      }
-    };
-    const image = resolveHttp(
-      metaContent(text, "og:image") || metaContent(text, "twitter:image") || metaContent(text, "og:image:secure_url")
+    const image = resolveHttpUrl(
+      metaContent(text, "og:image") || metaContent(text, "twitter:image") || metaContent(text, "og:image:secure_url"),
+      url
     );
-    let icon = resolveHttp(linkHref(text, ["icon", "apple-touch-icon"]));
+    let icon = resolveHttpUrl(linkHref(text, ["icon", "apple-touch-icon"]), url);
     if (!icon) {
       try {
         icon = `https://${new URL(url).hostname}/favicon.ico`;

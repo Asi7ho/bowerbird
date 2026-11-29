@@ -153,3 +153,21 @@ export function isPrivateHost(host: string): boolean {
   }
   return false;
 }
+
+// Resolve a possibly-relative image/icon URL against the page
+// URL, and only ever hand the renderer an http(s) URL to a
+// public host: a public page can point og:image at a localhost
+// or link-local address, and the renderer fetches it on every
+// card render. The page URL itself was already gated; the
+// image host was not.
+export function resolveHttpUrl(href: string | null, base: string): string | null {
+  if (!href) return null;
+  try {
+    const u = new URL(href, base);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (isPrivateHost(u.hostname)) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}

@@ -9,6 +9,7 @@ import {
   linkHref,
   metaContent,
   readCappedText,
+  resolveHttpUrl,
   tagContent,
 } from "../../electron/link-preview";
 
@@ -120,5 +121,27 @@ describe("linkHref", () => {
     expect(linkHref(html, ["icon", "apple-touch-icon"])).toBe("/favicon.ico");
     expect(linkHref(html, ["apple-touch-icon"])).toBe("/touch.png");
     expect(linkHref(html, ["manifest"])).toBeNull();
+  });
+});
+
+describe("resolveHttpUrl", () => {
+  const page = "https://example.com/page";
+  it("keeps a public image URL and resolves a relative one", () => {
+    expect(resolveHttpUrl("https://cdn.example.com/i.png", page)).toBe("https://cdn.example.com/i.png");
+    expect(resolveHttpUrl("/i.png", page)).toBe("https://example.com/i.png");
+  });
+  it("drops an image URL pointing at a private host", () => {
+    expect(resolveHttpUrl("http://127.0.0.1:8080/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("http://localhost/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("http://169.254.169.254/latest/meta-data/", page)).toBeNull();
+    expect(resolveHttpUrl("http://192.168.1.1/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("//10.0.0.5/i.png", page)).toBeNull();
+  });
+  it("drops non-http schemes and unparseable URLs", () => {
+    expect(resolveHttpUrl("ftp://example.com/i.png", page)).toBeNull();
+    expect(resolveHttpUrl("javascript:alert(1)", page)).toBeNull();
+    expect(resolveHttpUrl("data:image/png;base64,AAA", page)).toBeNull();
+    expect(resolveHttpUrl("http://[::1", page)).toBeNull();
+    expect(resolveHttpUrl(null, page)).toBeNull();
   });
 });
