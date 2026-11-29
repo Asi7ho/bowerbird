@@ -14,6 +14,10 @@ interface BowerbirdAPI {
   // Called when board.json changed on disk to content the app did
   // not write (an agent or a script): the renderer reloads it.
   onExternalBoardChange(cb: () => void): void;
+  // "Keep my changes" after an external edit: backs the disk
+  // board up (Versions) and re-baselines the live-follow
+  // guard, so the next save can overwrite it.
+  resolveExternalChange(): Promise<boolean>;
   // Live imports: tell the main process which board-local
   // source files to watch, and hear when one changes on disk.
   setWatchedSources(paths: string[]): Promise<boolean>;

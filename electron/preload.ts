@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("bowerbird", {
   saveBoard: (json: string, boardDir: string) => ipcRenderer.invoke("bowerbird:save-board", json, boardDir),
   saveBoardSync: (json: string, boardDir: string) => ipcRenderer.sendSync("bowerbird:save-board-sync", json, boardDir),
   onExternalBoardChange: (cb: () => void) => { ipcRenderer.on("bowerbird:board-changed-external", () => cb()); },
+  resolveExternalChange: () => ipcRenderer.invoke("bowerbird:resolve-external-change"),
   setWatchedSources: (paths: string[]) => ipcRenderer.invoke("bowerbird:set-watched-sources", paths),
   onSourceChanged: (cb: (ev: { path: string; exists: boolean; size: number; mtimeMs: number }) => void) => { ipcRenderer.on("bowerbird:source-changed", (_event, ev) => cb(ev)); },
   listBoards: () => ipcRenderer.invoke("bowerbird:list-boards"),

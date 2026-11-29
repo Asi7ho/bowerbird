@@ -4277,11 +4277,33 @@ async function main() {
       assert.equal(textCards().some((it) => it.kind.Text.text === "Bar test note"), false);
     });
 
+    await check("an external edit with unsaved changes asks first", async () => {
+      // Open a note edit, then rewrite board.json on disk:
+      // the board has unsaved work, so the outside edit must
+      // ask instead of reloading over it.
+      await page.keyboard.press("v");
+      await doubleClick(page, 600, 600);
+      await page.waitForSelector("textarea.note-edit", { timeout: READY_TIMEOUT_MS });
+      await page.keyboard.type("Keep me safe");
+      const disk = readBoard();
+      disk.camera.zoom = 9.9; // obviously external, so the guard refuses
+      const tmp = `${boardPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(disk));
+      fs.renameSync(tmp, boardPath);
+      await page.waitForSelector("#external-change-dialog", { timeout: READY_TIMEOUT_MS });
+      await page.locator(".external-change-keep").click();
+      // The note commits when the dialog takes focus and
+      // lands on the save after the outside edit is resolved.
+      await waitFor("\"Keep me safe\" in board.json", () =>
+        textCards().some((it) => it.kind.Text.text === "Keep me safe"),
+      );
+    });
+
     await check("a kill mid-edit is offered back at launch", async () => {
-      // Make an edit, then make its save refuse: rewrite
-      // board.json on disk while the note editor is open, so
-      // the guard sees disk != lastSavedJson when Escape
-      // commits the note. The refused save keeps the journal.
+      // Make an edit, then rewrite board.json on disk while
+      // the note editor is open: the outside edit asks
+      // first, and Reload commits the note and journals it
+      // before the disk board replaces the board on screen.
       await page.keyboard.press("v");
       await doubleClick(page, 600, 600);
       await page.waitForSelector("textarea.note-edit", { timeout: READY_TIMEOUT_MS });
@@ -4291,7 +4313,8 @@ async function main() {
       const tmp3 = `${boardPath}.tmp`;
       fs.writeFileSync(tmp3, JSON.stringify(disk));
       fs.renameSync(tmp3, boardPath);
-      await page.keyboard.press("Escape");
+      await page.waitForSelector("#external-change-dialog", { timeout: READY_TIMEOUT_MS });
+      await page.locator(".external-change-reload").click();
       // The journal is the write-ahead copy of the refused
       // save: it must hold the edit even though board.json does not.
       await waitFor("journal holds the refused edit", () => {

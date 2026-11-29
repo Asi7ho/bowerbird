@@ -1063,7 +1063,11 @@ function registerIpc(): void {
     try {
       const onDisk = fs.readFileSync(file, "utf8");
       if (lastSavedFor(targetDir) !== null && onDisk !== lastSavedFor(targetDir)) {
-        setLastSaved(targetDir, onDisk);
+        // The guard stays armed: do not re-baseline here.
+        // The renderer's reload (or its "keep mine") is
+        // what re-baselines — a save dispatched between
+        // the refusal and the reload landing must still
+        // refuse, or it would overwrite the outside edit.
         if (boardWatchTimer) { clearTimeout(boardWatchTimer); boardWatchTimer = null; }
         return false;
       }
@@ -1083,6 +1087,25 @@ function registerIpc(): void {
 
   ipcMain.handle("bowerbird:save-board", (_event, json: string, dir?: unknown) => {
     return saveBoardJson(json, dir);
+  });
+
+  // "Keep my changes" after an external edit: the disk
+  // board is the one being kept over, so back it up first
+  // (Versions), then re-baseline the guard to the disk
+  // content so the next save can land. The board file
+  // itself is untouched — the next save overwrites it.
+  ipcMain.handle("bowerbird:resolve-external-change", () => {
+    const dir = boardDir();
+    const file = boardPath();
+    try {
+      const onDisk = fs.readFileSync(file, "utf8");
+      try { makeBackup(dir, onDisk); } catch { /* the resolution still proceeds */ }
+      setLastSaved(dir, onDisk);
+      if (boardWatchTimer) { clearTimeout(boardWatchTimer); boardWatchTimer = null; }
+      return true;
+    } catch {
+      return false;
+    }
   });
 
   // Unload flush: an async invoke may not complete before

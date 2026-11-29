@@ -1842,6 +1842,92 @@ body.platform-linux #title-bar button.win-close:hover {
   cursor: default;
 }
 
+/* External-change conflict: same modal as the recovery
+   offer — dim backdrop, centred white dialog. */
+#external-change-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 200;
+}
+
+#external-change-dialog {
+  width: min(420px, 92vw);
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 16px;
+  padding: 20px 24px 24px;
+  box-shadow: var(--shadow-lg);
+}
+
+#external-change-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+#external-change-dialog p {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--grey);
+}
+
+#external-change-dialog .external-change-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#external-change-dialog .external-change-keep {
+  border: 1px solid var(--separator);
+  background: #fff;
+  border-radius: 9px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+#external-change-dialog .external-change-keep:hover {
+  background: var(--fill);
+}
+
+#external-change-dialog .external-change-keep:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#external-change-dialog .external-change-reload {
+  border: none;
+  background: transparent;
+  border-radius: 9px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--grey);
+}
+
+#external-change-dialog .external-change-reload:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+#external-change-dialog .external-change-reload:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* Command palette: a modal over the board — dim backdrop, centred
    white dialog, plain input, scrolling list, quiet footer. */
 .cmd-palette-root {

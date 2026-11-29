@@ -214,6 +214,56 @@ describe("createUndoStore", () => {
     await new Promise((r) => setTimeout(r, 0));
   });
 
+  it("hasUnsavedChanges is false once the save lands, and stays true after a refusal", async () => {
+    store.resetUndo();
+    expect(store.hasUnsavedChanges()).toBe(false);
+    board.items.push(textItem(1, "hello"));
+    board.next_id = 2;
+    expect(store.hasUnsavedChanges()).toBe(true);
+    store.save();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.hasUnsavedChanges()).toBe(false);
+    // A camera-only move is not unsaved work.
+    board.camera = { x: 10, y: 20, zoom: 1.5 };
+    expect(store.hasUnsavedChanges()).toBe(false);
+    // A refused save leaves the edit unsaved: the landed
+    // key is not moved by the refusal.
+    board.items.push(textItem(2, "world"));
+    board.next_id = 3;
+    saveBoard.mockResolvedValueOnce(false);
+    store.save();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.hasUnsavedChanges()).toBe(true);
+  });
+
+  it("a blocked save dispatches nothing and captures no undo step", () => {
+    store.resetUndo();
+    board.items.push(textItem(1, "hello"));
+    board.next_id = 2;
+    store.setSaveBlocked(true);
+    store.save();
+    expect(saveBoard).not.toHaveBeenCalled();
+    expect(store.canUndo()).toBe(false);
+    store.setSaveBlocked(false);
+    store.save();
+    expect(saveBoard).toHaveBeenCalledTimes(1);
+  });
+
+  it("saveSync journals but does not write while blocked", () => {
+    const bridge = (window as unknown as { bowerbird: { recoveryWriteSync: ReturnType<typeof vi.fn> } }).bowerbird;
+    store.resetUndo();
+    board.items.push(textItem(1, "hello"));
+    board.next_id = 2;
+    store.setSaveBlocked(true);
+    expect(store.saveSync()).toBe(false);
+    expect(saveBoardSync).not.toHaveBeenCalled();
+    // The journal still preserves the edit for the next launch.
+    expect(bridge.recoveryWriteSync).toHaveBeenCalledTimes(1);
+    store.setSaveBlocked(false);
+    expect(store.saveSync()).toBe(true);
+    expect(saveBoardSync).toHaveBeenCalledTimes(1);
+  });
+
   it("a refused save retries on the next save instead of skipping", async () => {
     const bridge = (window as unknown as { bowerbird: { recoveryWriteSync: ReturnType<typeof vi.fn>; recoveryClear: ReturnType<typeof vi.fn> } }).bowerbird;
     saveBoard.mockResolvedValueOnce(false);
