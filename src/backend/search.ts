@@ -785,6 +785,10 @@ export function createBoardSearch(ctx: SearchContext): BoardSearch {
     });
     lastQuery = query;
     lastBoardVersion = ctx.getBoardSearchVersion();
+    // A list with matches always has a selection: the top
+    // result, as when a new query is typed. Without this,
+    // a list opened without typing announces no row at all.
+    if (searchMatches.length > 0 && searchIndex < 0) searchIndex = 0;
     if (searchIndex >= searchMatches.length) searchIndex = searchMatches.length > 0 ? 0 : -1;
     searchResultsOpen = searchMatches.length > 0;
     renderSearchResults();

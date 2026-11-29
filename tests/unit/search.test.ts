@@ -20,7 +20,14 @@ function textItem(id: number, text: string) {
 
 describe("createBoardSearch", () => {
   let board: Board;
-  let input: { value: string; addEventListener: () => void };
+  let input: {
+    value: string;
+    addEventListener: () => void;
+    attrs: Map<string, string>;
+    setAttribute: (k: string, v: string) => void;
+    removeAttribute: (k: string) => void;
+    getAttribute: (k: string) => string | null;
+  };
   let count: { textContent: string };
   let results: { style: Record<string, string>; innerHTML: string; addEventListener: () => void; querySelector: () => null };
   let search: import("../../src/backend/search").BoardSearch;
@@ -49,7 +56,16 @@ describe("createBoardSearch", () => {
       // The engine registers a beforeunload flush on creation.
       addEventListener: () => { },
     });
-    input = { value: "", addEventListener: () => { } };
+    // The input is a real combobox in the app: the mock
+    // records the attributes the engine sets on it.
+    input = {
+      value: "",
+      addEventListener: () => { },
+      attrs: new Map<string, string>(),
+      setAttribute(k: string, v: string) { this.attrs.set(k, v); },
+      removeAttribute(k: string) { this.attrs.delete(k); },
+      getAttribute(k: string) { return this.attrs.get(k) ?? null; },
+    };
     count = { textContent: "" };
     results = {
       style: {},
@@ -76,6 +92,18 @@ describe("createBoardSearch", () => {
       clear: { style: {}, addEventListener: () => { } } as unknown as HTMLButtonElement,
       results: results as unknown as HTMLElement,
     });
+  });
+
+  it("announces the results as a listbox", () => {
+    // The input is the listbox's combobox: it reports the
+    // list open and the first row as the active one, and
+    // each row carries its option role and selection.
+    input.value = "Apple";
+    search.updateSearch();
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(input.getAttribute("aria-activedescendant")).toBe("search-result-0");
+    expect(results.innerHTML).toContain('role="option"');
+    expect(results.innerHTML).toContain('aria-selected="true"');
   });
 
   it("still finds a match when two cards share an id", async () => {
