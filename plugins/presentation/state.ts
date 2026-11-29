@@ -60,13 +60,16 @@ interface PresentationState {
   // Audio element (the core's audio player belongs to the
   // board). Refs are to the current slide's DOM, which is
   // rebuilt on every slide change, so playback always stops
-  // when you move on.
+  // when you move on. The refs follow the board card's own
+  // markup: button.audio-play, div.audio-timeline,
+  // svg.audio-wave.
   presAudio: HTMLAudioElement | null;
   presAudioItemId: number | null;
-  presAudioTile: HTMLElement | null;
-  presAudioSeek: HTMLInputElement | null;
+  presAudioBtn: HTMLButtonElement | null;
+  presAudioTimeline: HTMLElement | null;
   presAudioTime: HTMLElement | null;
   presAudioDur: HTMLElement | null;
+  presAudioWave: Element | null;
 }
 
 export const state: PresentationState = {
@@ -96,10 +99,11 @@ export const state: PresentationState = {
   drawKeyHandler: null,
   presAudio: null,
   presAudioItemId: null,
-  presAudioTile: null,
-  presAudioSeek: null,
+  presAudioBtn: null,
+  presAudioTimeline: null,
   presAudioTime: null,
   presAudioDur: null,
+  presAudioWave: null,
 };
 
 // The API, set in activate and cleared in deactivate. Modules

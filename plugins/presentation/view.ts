@@ -10,6 +10,21 @@ import { updatePanel } from "./panel.js";
 import { cancelDrawMode } from "./draw.js";
 
 // ---- Audio, in the playing view only ---------------------------------
+// The board card's own play/pause icons (src/ui/cards.ts):
+// the same two glyphs, so a slide's audio reads as the card
+// it is.
+const AUDIO_PLAY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>`;
+const AUDIO_PAUSE_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>`;
+
+// A seek asked for before the metadata loaded: applied on
+// loadedmetadata instead of being lost.
+let presAudioPendingFrac: number | null = null;
+// A drag-scrub in progress: the card id and the element whose
+// width maps to the duration — the wave itself, or the
+// timeline's track (not the whole row, whose time labels
+// flank it).
+let presAudioScrub: { id: number; el: Element } | null = null;
+
 function formatAudioTime(sec: number): string {
   if (!isFinite(sec) || sec < 0) return "–:––";
   const m = Math.floor(sec / 60);
@@ -17,27 +32,68 @@ function formatAudioTime(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+function setPresBtnPlaying(btn: HTMLButtonElement, playing: boolean): void {
+  btn.innerHTML = playing ? AUDIO_PAUSE_SVG : AUDIO_PLAY_SVG;
+  btn.setAttribute("aria-label", playing ? "Pause audio" : "Play audio");
+}
+
+// The waveform is the progress display, as on the board:
+// while the audio plays, the bars up to the playback
+// position turn dark. Only the played class moves, a few
+// times a second — no re-render.
+function paintWaveProgress(wave: Element, pct: number): void {
+  const bars = wave.querySelectorAll("rect[data-i]");
+  const cut = Math.floor(pct * bars.length);
+  bars.forEach((b) => {
+    const i = Number((b as HTMLElement).dataset.i);
+    b.classList.toggle("played", i < cut);
+  });
+}
+
+// The timeline is the progress display too: the track fill
+// grows and the current time advances, in place.
+function paintTimelineProgress(tl: Element, pct: number, cur: number): void {
+  const fill = tl.querySelector(".audio-track-fill") as HTMLElement | null;
+  if (fill) fill.style.width = `${(pct * 100).toFixed(1)}%`;
+  const now = tl.querySelector(".audio-time-current") as HTMLElement | null;
+  if (now) now.textContent = formatAudioTime(cur);
+  tl.setAttribute("aria-valuenow", String(Math.round(pct * 100)));
+}
+
+function paintPresAudioProgress(): void {
+  const audio = state.presAudio;
+  if (!audio) return;
+  const dur = audio.duration;
+  if (!isFinite(dur) || dur <= 0) return;
+  const pct = Math.min(1, Math.max(0, audio.currentTime / dur));
+  if (state.presAudioTimeline) paintTimelineProgress(state.presAudioTimeline, pct, audio.currentTime);
+  if (state.presAudioWave) paintWaveProgress(state.presAudioWave, pct);
+}
+
 export function stopPresentationAudio(): void {
   if (state.presAudio) state.presAudio.pause();
   state.presAudio = null;
   state.presAudioItemId = null;
-  state.presAudioTile = null;
-  state.presAudioSeek = null;
+  state.presAudioBtn = null;
+  state.presAudioTimeline = null;
   state.presAudioTime = null;
   state.presAudioDur = null;
+  state.presAudioWave = null;
+  presAudioPendingFrac = null;
+  presAudioScrub = null;
 }
 
-function playPresentationAudio(item: Item, tile: HTMLElement): void {
+function playPresentationAudio(item: Item, btn: HTMLButtonElement): void {
   if (!("Audio" in item.kind)) return;
   const path = item.kind.Audio.path;
   const current = state.presAudio;
   if (state.presAudioItemId === item.id && current) {
     if (current.paused) {
       current.play().catch(() => undefined);
-      tile.textContent = "❚❚";
+      setPresBtnPlaying(btn, true);
     } else {
       current.pause();
-      tile.textContent = "▶";
+      setPresBtnPlaying(btn, false);
     }
     return;
   }
@@ -45,24 +101,104 @@ function playPresentationAudio(item: Item, tile: HTMLElement): void {
   const audio = new Audio(getApi().files.fileUrl(path));
   state.presAudio = audio;
   state.presAudioItemId = item.id;
-  state.presAudioTile = tile;
-  state.presAudioSeek = state.stage ? state.stage.querySelector<HTMLInputElement>(`input.audio-seek[data-audio-seek="${item.id}"]`) : null;
-  state.presAudioTime = state.stage ? state.stage.querySelector<HTMLElement>(`[data-audio-time="${item.id}"]`) : null;
-  state.presAudioDur = state.stage ? state.stage.querySelector<HTMLElement>(`[data-audio-dur="${item.id}"]`) : null;
+  state.presAudioBtn = btn;
+  const stage = state.stage;
+  state.presAudioTimeline = stage ? stage.querySelector(`[data-audio-timeline="${item.id}"]`) : null;
+  state.presAudioTime = state.presAudioTimeline?.querySelector(".audio-time-current") as HTMLElement | null;
+  state.presAudioDur = state.presAudioTimeline?.querySelector(".audio-time-total") as HTMLElement | null;
+  state.presAudioWave = stage ? stage.querySelector(`[data-audio-wave="${item.id}"]`) : null;
+  const cached = getApi().media.getAudioDuration(path);
+  if (state.presAudioDur && cached !== undefined && isFinite(cached)) state.presAudioDur.textContent = formatAudioTime(cached);
   audio.addEventListener("loadedmetadata", () => {
     if (state.presAudioDur && state.presAudioDur.isConnected) state.presAudioDur.textContent = formatAudioTime(audio.duration);
+    if (presAudioPendingFrac !== null && isFinite(audio.duration) && audio.duration > 0) {
+      audio.currentTime = presAudioPendingFrac * audio.duration;
+      presAudioPendingFrac = null;
+      paintPresAudioProgress();
+    }
   });
   audio.addEventListener("timeupdate", () => {
-    if (!isFinite(audio.duration) || audio.duration <= 0) return;
-    if (state.presAudioSeek && state.presAudioSeek.isConnected) state.presAudioSeek.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
-    if (state.presAudioTime && state.presAudioTime.isConnected) state.presAudioTime.textContent = formatAudioTime(audio.currentTime);
+    paintPresAudioProgress();
   });
   audio.addEventListener("ended", () => {
-    if (state.presAudioTile && state.presAudioTile.isConnected) state.presAudioTile.textContent = "▶";
+    if (state.presAudioBtn && state.presAudioBtn.isConnected) setPresBtnPlaying(state.presAudioBtn, false);
     stopPresentationAudio();
   });
   audio.play().catch(() => undefined);
-  tile.textContent = "❚❚";
+  setPresBtnPlaying(btn, true);
+}
+
+// Move the playing slide audio's playhead to a fraction of
+// the duration. Only the card that is playing seeks.
+function seekPresAudioFraction(itemId: number, frac: number): void {
+  const audio = state.presAudio;
+  if (state.presAudioItemId !== itemId || !audio) return;
+  const f = Math.min(1, Math.max(0, frac));
+  if (isFinite(audio.duration) && audio.duration > 0) {
+    audio.currentTime = f * audio.duration;
+    paintPresAudioProgress();
+  } else {
+    presAudioPendingFrac = f;
+  }
+}
+
+// Step the playing slide audio's playhead by seconds,
+// clamped to the duration. Arrow keys on the timeline
+// or wave.
+function seekPresAudioStep(itemId: number, deltaSec: number): void {
+  const audio = state.presAudio;
+  if (state.presAudioItemId !== itemId || !audio) return;
+  if (!isFinite(audio.duration) || audio.duration <= 0) return;
+  audio.currentTime = Math.min(audio.duration, Math.max(0, audio.currentTime + deltaSec));
+  paintPresAudioProgress();
+}
+
+// Wire a slide card's audio seek controls: the wave and the
+// timeline are both seek controls — pointerdown seeks and
+// dragging across them scrubs, arrow keys step. A card
+// without audio has neither, so this is a no-op for it.
+function bindPresAudioSeek(cardWrap: HTMLElement, item: Item): void {
+  if (!("Audio" in item.kind)) return;
+  const targets = Array.from(cardWrap.querySelectorAll<HTMLElement>("[data-audio-wave], [data-audio-timeline]"));
+  for (const target of targets) {
+    target.addEventListener("pointerdown", (e: PointerEvent) => {
+      // The seek range is the wave itself, or the
+      // timeline's track — not the whole row, whose time
+      // labels flank it.
+      const el = target.classList.contains("audio-timeline")
+        ? (target.querySelector(".audio-track") ?? target)
+        : target;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0) return;
+      e.preventDefault();
+      presAudioScrub = { id: item.id, el };
+      seekPresAudioFraction(item.id, (e.clientX - r.left) / r.width);
+      const onMove = (me: PointerEvent) => {
+        if (!presAudioScrub) return;
+        const r2 = presAudioScrub.el.getBoundingClientRect();
+        if (r2.width <= 0) return;
+        seekPresAudioFraction(item.id, (me.clientX - r2.left) / r2.width);
+      };
+      const onUp = () => {
+        presAudioScrub = null;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+    target.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      // Arrow keys seek here instead of moving to the next
+      // slide: this handler runs after the window capture
+      // handler, so onKeyDown below lets audio targets
+      // through, and stopping it keeps the arrows.
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.shiftKey ? 10 : 5;
+      seekPresAudioStep(item.id, e.key === "ArrowRight" ? step : -step);
+    });
+  }
 }
 
 // ---- View: playing a slide -------------------------------------------
@@ -181,14 +317,7 @@ export function renderSlide(): void {
           inner.style.transformOrigin = "top left";
         }
         wrap.appendChild(cardWrap);
-        const seek = cardWrap.querySelector<HTMLInputElement>("input.audio-seek");
-        if (seek) {
-          seek.addEventListener("input", () => {
-            if (state.presAudioItemId === item.id && state.presAudio && isFinite(state.presAudio.duration) && state.presAudio.duration > 0) {
-              state.presAudio.currentTime = (Number(seek.value) / 1000) * state.presAudio.duration;
-            }
-          });
-        }
+        bindPresAudioSeek(cardWrap, item);
       }
     }
     stage.appendChild(wrap);
@@ -224,9 +353,9 @@ function onStageClick(e: MouseEvent): void {
   // Audio plays in place, as on the board. Everything else
   // on a slide is inert: a click never advances, so a
   // video control or a link never moves you on.
-  const tile = target.closest<HTMLElement>(".audio-tile");
-  if (tile) {
-    if ("Audio" in item.kind) playPresentationAudio(item, tile);
+  const btn = target.closest<HTMLButtonElement>("button.audio-play");
+  if (btn) {
+    if ("Audio" in item.kind) playPresentationAudio(item, btn);
     return;
   }
   if (target.closest("[data-action=\"open-link\"]")) {
@@ -249,6 +378,12 @@ export function onKeyDown(e: KeyboardEvent): void {
   if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.id === "search-input")) return;
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key;
+  // Arrows on an audio seek control belong to the audio,
+  // not the slide: the timeline/wave keydown seeks
+  // instead. The capture handler runs first, so without
+  // this the slide would move under the seek.
+  const audioTarget = (e.target as HTMLElement | null)?.closest?.("[data-audio-wave], [data-audio-timeline]");
+  if (audioTarget && (key === "ArrowLeft" || key === "ArrowRight")) return;
   if (key === "ArrowLeft") {
     e.preventDefault();
     e.stopPropagation();
