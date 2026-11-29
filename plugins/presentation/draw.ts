@@ -45,10 +45,33 @@ export function startDrawMode(): void {
         e.preventDefault();
         e.stopPropagation();
         cancelDrawMode();
+      } else if (e.key === "Enter") {
+        // No drag, no slide: Enter places a slide at the
+        // centre of the view instead, so drawing a frame
+        // never needs a pointer.
+        e.preventDefault();
+        e.stopPropagation();
+        placeCentredSlide();
       }
     };
   }
   window.addEventListener("keydown", state.drawKeyHandler, true);
+}
+
+// A 16:9 slide at the centre of the view, the size a drawn
+// frame usually lands at. Mirrors the drag path: the frame
+// is created, draw mode ends, and the new frame is selected.
+function placeCentredSlide(): void {
+  const api = getApi();
+  const cam = api.view.getCamera();
+  const b = boardGeometry();
+  const w = 960;
+  const h = 540;
+  const x = cam.x + b.w / 2 / cam.zoom - w / 2;
+  const y = cam.y + b.h / 2 / cam.zoom - h / 2;
+  const id = api.board.addPluginCard("slide", {}, { x, y }, { w, h });
+  cancelDrawMode();
+  api.board.setSelected([id]);
 }
 
 export function initOverlay(container: HTMLElement): void {
@@ -64,7 +87,7 @@ export function initOverlay(container: HTMLElement): void {
   drawInstruction.className = "pres-draw-instruction";
   drawInstruction.style.display = "none";
   const text = document.createElement("span");
-  text.textContent = "Drag to draw a slide";
+  text.textContent = "Drag to draw a slide, or press Enter for one here";
   const cancel = document.createElement("button");
   cancel.className = "pres-draw-cancel";
   cancel.textContent = "Cancel";
