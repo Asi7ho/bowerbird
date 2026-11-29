@@ -743,6 +743,10 @@ async function migrateSecureStoreAtStartup(): Promise<void> {
   }
 }
 
+// The context index is capped by total size: the renderer
+// hands the whole index over IPC, and an unbounded one must
+// not be written to disk. 10 MB is far above a real index.
+const MAX_CONTEXT_INDEX_BYTES = 10 * 1024 * 1024;
 
 // ---------------------------------------------------------------- IPC
 
@@ -1321,12 +1325,18 @@ function registerIpc(): void {
     if (typeof dir === "string" && dir !== "" && path.resolve(dir) !== path.resolve(boardDir())) return false;
     try {
       const file = path.join(boardDir(), "context-index.json");
+      const text = JSON.stringify(index);
+      // The renderer hands the whole index over IPC: refuse
+      // an unbounded one rather than writing it to disk. A
+      // refused save only costs a re-index next launch — the
+      // in-memory index keeps working for this session.
+      if (Buffer.byteLength(text, "utf8") > MAX_CONTEXT_INDEX_BYTES) return false;
       // Write to a temp file, then rename: a crash or
       // full disk during a direct write leaves a
       // truncated index, which forces a full reindex
       // next launch. A rename is atomic on one volume.
       const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(index));
+      fs.writeFileSync(tmp, text);
       fs.renameSync(tmp, file);
       return true;
     } catch { return false; }

@@ -38,10 +38,24 @@ export function loadSecureStore(filePath: string): SecureStore {
   return {};
 }
 
+// The file itself gets a second cap: many secrets would
+// still grow it without bound, so a write that would push
+// the file past its cap is refused — while a write that
+// shrinks it still lands, so an over-cap file can always be
+// brought back down.
+export const MAX_SECURE_STORAGE_FILE_BYTES = 1024 * 1024;
+
 export function saveSecureStore(filePath: string, data: SecureStore): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const text = JSON.stringify(data);
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MAX_SECURE_STORAGE_FILE_BYTES) {
+    let oldSize = 0;
+    try { oldSize = fs.statSync(filePath).size; } catch { /* no file yet */ }
+    if (bytes > oldSize) throw new Error("secure storage exceeds 1 MB");
+  }
   const tmp = filePath + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, filePath);
 }
 

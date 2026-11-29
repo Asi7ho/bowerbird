@@ -1207,6 +1207,25 @@ async function main() {
       assert.equal(await page.evaluate(() => window.bowerbird.secureStorageGet("cap-test", "k")), null);
     });
 
+    await check("storage files and the context index have a size cap", async () => {
+      // Many capped values would still grow a file without
+      // bound: nine 1 MB values land, the tenth is refused,
+      // and a delete still works so the file can shrink.
+      for (let i = 0; i < 9; i++) {
+        await page.evaluate((n) => window.bowerbird.pluginStorageSet("cap-total", `k${n}`, "x".repeat(1024 * 1024 - 4)), i);
+      }
+      const over = await page.evaluate(() => window.bowerbird.pluginStorageSet("cap-total", "k9", "x".repeat(1024 * 1024 - 4)).then(() => null, (e) => String(e)));
+      assert.match(over, /exceeds 10 MB/);
+      await page.evaluate(() => window.bowerbird.pluginStorageDelete("cap-total", "k0"));
+      assert.equal(await page.evaluate(() => window.bowerbird.pluginStorageGet("cap-total", "k0")), null);
+      // The context index is one IPC write too: an 11 MB index
+      // is refused, a small one still saves.
+      const bigIdx = await page.evaluate(() => window.bowerbird.contextIndexSave({ k: { labels: ["x".repeat(11 * 1024 * 1024)] } }));
+      assert.equal(bigIdx, false);
+      const smallIdx = await page.evaluate(() => window.bowerbird.contextIndexSave({ "/tmp/a.mp3": { labels: ["hello"] } }));
+      assert.equal(smallIdx, true);
+    });
+
     await check("a mailto link cannot add cc or bcc recipients", async () => {
       // Only the feedback address, with only subject + body,
       // may open a compose window: a plugin must not be able
