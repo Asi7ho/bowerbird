@@ -110,6 +110,7 @@ describe("search context indexing", () => {
       getBoard: () => board,
       getBoardGeneration: () => 1,
       getBoardSearchVersion: () => 1,
+      getBoardDir: () => "main",
       media: { indexPdfForSearch: () => {}, pdfSearchText: new Map() } as unknown as import("../../src/backend/media").Media,
       getCardsEl: getCardsEl as unknown as () => HTMLDivElement,
       onJumpTo,
