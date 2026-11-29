@@ -653,7 +653,18 @@ export function createBoardSearch(ctx: SearchContext): BoardSearch {
   function renderSearchResults(): void {
     const box = ui?.results ?? null;
     if (!box) return;
-    if (!searchResultsOpen || searchRows.length === 0) { box.style.display = "none"; box.innerHTML = ""; return; }
+    const input = ui?.input ?? null;
+    // The input is the listbox's combobox: it announces
+    // which row the arrows have on, or nothing when the
+    // list is closed.
+    const syncCombobox = () => {
+      if (!input) return;
+      const shown = searchResultsOpen && searchRows.length > 0;
+      input.setAttribute("aria-expanded", String(shown));
+      if (shown && searchIndex >= 0 && searchIndex < Math.min(searchRows.length, 30)) input.setAttribute("aria-activedescendant", `search-result-${searchIndex}`);
+      else input.removeAttribute("aria-activedescendant");
+    };
+    if (!searchResultsOpen || searchRows.length === 0) { box.style.display = "none"; box.innerHTML = ""; syncCombobox(); return; }
     box.style.display = "block";
     box.innerHTML = searchRows.slice(0, 30).map((r, i) => {
       const sel = i === searchIndex ? " search-result-selected" : "";
@@ -663,8 +674,9 @@ export function createBoardSearch(ctx: SearchContext): BoardSearch {
       // the same text twice reads like a bug, not a result.
       const plain = r.excerptHtml.replace(/<[^>]+>/g, "").trim();
       const excerpt = plain && plain !== r.title ? `<div class="search-result-excerpt">${r.excerptHtml}</div>` : "";
-      return `<div class="search-result${sel}" data-id="${r.id}" data-index="${i}"><div class="search-result-top"><span class="search-result-type">${escapeHtml(r.typeLabel)}${r.isContext ? " · Visual" : ""}</span><span class="search-result-title">${escapeHtml(r.title)}</span></div>${excerpt}</div>`;
+      return `<div class="search-result${sel}" role="option" id="search-result-${i}" aria-selected="${i === searchIndex}" data-id="${r.id}" data-index="${i}"><div class="search-result-top"><span class="search-result-type">${escapeHtml(r.typeLabel)}${r.isContext ? " · Visual" : ""}</span><span class="search-result-title">${escapeHtml(r.title)}</span></div>${excerpt}</div>`;
     }).join("");
+    syncCombobox();
     const selected = box.querySelector(".search-result-selected") as HTMLElement | null;
     selected?.scrollIntoView({ block: "nearest" });
   }
