@@ -101,6 +101,19 @@ export function updateSelectionHighlight(api: PluginContext): void {
   }
 }
 
+function cardLabel(item: Item): string {
+  const k = item.kind;
+  if ("Text" in k) return (k.Text.text.split("\n")[0] ?? "").trim() || "Text note";
+  if ("Image" in k) return k.Image.path.split("/").pop() || "Image";
+  if ("UrlCard" in k) return k.UrlCard.title || k.UrlCard.url || "Link";
+  if ("PdfCard" in k) return k.PdfCard.path.split("/").pop() || "PDF";
+  if ("Swatch" in k) return k.Swatch.hex || "Colour swatch";
+  if ("Audio" in k) return k.Audio.path.split("/").pop() || "Audio";
+  if ("Video" in k) return k.Video.source.split("/").pop() || "Video";
+  if ("Plugin" in k) return `${k.Plugin.plugin} ${k.Plugin.kind}`;
+  return "Card";
+}
+
 function layoutMasonry(api: PluginContext, container: HTMLElement, items: Item[], mode: LibraryMode): void {
   // Spanning masonry, in both modes, so small cards pack
   // tightly instead of floating in wide columns. The grid is
@@ -181,6 +194,13 @@ function layoutMasonry(api: PluginContext, container: HTMLElement, items: Item[]
     wrap.className = "vl-board-wrap";
     if (api.board.getSelected().includes(item.id)) wrap.classList.add("vl-selected");
     wrap.dataset.boardId = String(item.id);
+    // A library card is a button: Tab reaches it, Enter or
+    // Space shows the original on the board, like a click.
+    // The label names the card — the first line of a note,
+    // the file name of media, the link's title.
+    wrap.tabIndex = 0;
+    wrap.setAttribute("role", "button");
+    wrap.setAttribute("aria-label", mode === "view" ? `Select ${cardLabel(item)}` : `Show ${cardLabel(item)} on the board`);
     wrap.style.left = `${start * (colWidth + gap) + (spanWidth - w) / 2}px`;
     wrap.style.top = `${best}px`;
     wrap.style.width = `${w}px`;
