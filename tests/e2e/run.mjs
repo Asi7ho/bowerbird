@@ -729,6 +729,16 @@ async function main() {
       assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("perm-test-plugin", false)), false);
     });
 
+    await check("setting the AI key stores it encrypted, never in plain text", async () => {
+      const key = "sk-e2e-probe-key-7d2c";
+      assert.equal(await page.evaluate((k) => window.bowerbird.aiSetKey(k), key), true);
+      assert.equal(await page.evaluate(() => window.bowerbird.aiHasKey()), true);
+      const file = path.join(configHome, "bowerbird", "secure-storage.json");
+      const raw = fs.readFileSync(file, "utf8");
+      assert.ok(!raw.includes(key), "the key must not appear in plain text on disk");
+      assert.equal(JSON.parse(raw).ai.apiKey.encrypted, true);
+    });
+
     await check("the command palette opens from startup", async () => {
       // The palette is a core plugin now, always on: no
       // enabling step, Ctrl/Cmd+K opens it straight away.

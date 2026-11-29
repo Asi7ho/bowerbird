@@ -24,7 +24,7 @@ import { isPrivateHost, linkHref, metaContent, readCappedText, tagContent } from
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
-import { loadPluginEnabled, loadPluginStorage, loadSecureStorage, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, writeSecureValue } from "./plugin-storage";
+import { loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, writeSecureValue } from "./plugin-storage";
 // The plugin TypeScript transpiler, bundled into electron-dist at
 // build time (scripts/bundle-sucrase.mjs). The packaged app ships
 // no node_modules, so the transpiler is a file inside electron-dist.
@@ -724,6 +724,25 @@ function listPlugins(): Array<Record<string, unknown>> {
   }
   return out;
 }
+
+// A plaintext key from an older version is moved into the
+// secure store on startup, or removed when there is no
+// secure store to move it to. The outcome is kept for the
+// AI settings UI, so a removed key is explained there
+// instead of silently vanishing.
+let secureMigration: { migrated: string[]; removed: string[] } | null = null;
+async function migrateSecureStoreAtStartup(): Promise<void> {
+  try {
+    const outcome = await migrateSecureStore();
+    if (outcome.migrated.length > 0 || outcome.removed.length > 0) {
+      secureMigration = outcome;
+    }
+  } catch {
+    // A store that cannot even be read stays as it is;
+    // the next read treats it as empty.
+  }
+}
+
 
 // ---------------------------------------------------------------- IPC
 
@@ -1692,6 +1711,15 @@ function registerIpc(): void {
     if (typeof key !== "string" || !key.trim()) throw new Error("ai key must not be empty");
     return writeSecureValue("ai", "apiKey", key.trim());
   });
+  // A key the startup migration removed (no secure store to
+  // move it to) is explained in the AI settings, instead of
+  // silently showing "No key saved yet."
+  ipcMain.handle("bowerbird:ai-key-notice", () => {
+    if (secureMigration && secureMigration.removed.includes("ai/apiKey")) {
+      return "Your saved API key was removed: this computer has no secure store to keep it in.";
+    }
+    return null;
+  });
   ipcMain.handle("bowerbird:ai-chat", async (_event, opts: Record<string, unknown>) => {
     const base = typeof opts?.base === "string" ? opts.base : "";
     const model = typeof opts?.model === "string" ? opts.model : "";
@@ -1933,7 +1961,11 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
 }]);
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // A plaintext key from an older version moves into the
+  // secure store (or is removed, where there is none) before
+  // anything reads the store, so no read ever sees it.
+  await migrateSecureStoreAtStartup();
   if (process.platform === "darwin") {
     const icon = iconPath();
     if (icon) {

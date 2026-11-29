@@ -46,6 +46,12 @@
   margin: 0 0 12px;
 }
 
+.plugin-settings-section .ai-key-notice {
+  color: var(--grey);
+  font-size: 12px;
+  margin: 0 0 12px;
+}
+
 /* The Save button, in the app's settings-button style (white,
    separator border, 9px radius, semibold) — not a browser-
    default button. */

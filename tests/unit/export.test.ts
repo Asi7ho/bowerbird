@@ -176,10 +176,13 @@ describe("full export and import round-trip", () => {
     expect(zip.file("plugins/my-plugin/main.ts")).not.toBeNull();
     expect(zip.file("plugins/my-plugin/extra.txt")).not.toBeNull();
     expect(zip.file("plugins/my-plugin/data/notes.md")).not.toBeNull();
-    // The state files are in the ZIP.
-    for (const name of ["settings.json", "plugins.json", "plugin-storage.json", "secure-storage.json"]) {
+    // The state files are in the ZIP — except secure
+    // storage: the key belongs to this machine's secure
+    // store, not to a board file.
+    for (const name of ["settings.json", "plugins.json", "plugin-storage.json"]) {
       expect(zip.file(name)).not.toBeNull();
     }
+    expect(zip.file("secure-storage.json")).toBeNull();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -210,10 +213,31 @@ describe("full export and import round-trip", () => {
     // The user plugin is back with its extra files.
     expect(fs.readFileSync(path.join(freshBase, "plugins", "my-plugin", "extra.txt"), "utf8")).toBe("an extra plugin file");
     expect(fs.readFileSync(path.join(freshBase, "plugins", "my-plugin", "data", "notes.md"), "utf8")).toBe("plugin notes");
-    // The state files are back.
+    // The state files are back — except secure storage:
+    // an export carries no key material.
     expect(JSON.parse(fs.readFileSync(path.join(freshUserData, "plugins.json"), "utf8"))).toEqual({ enabled: { "my-plugin": true } });
     expect(JSON.parse(fs.readFileSync(path.join(freshUserData, "plugin-storage.json"), "utf8"))).toEqual({ "my-plugin": { count: 3 } });
-    expect(JSON.parse(fs.readFileSync(path.join(freshUserData, "secure-storage.json"), "utf8"))).toEqual({ "my-plugin": { key: "secret" } });
+    expect(fs.existsSync(path.join(freshUserData, "secure-storage.json"))).toBe(false);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
+  });
+
+  it("ignores a secure-storage file in an older export", async () => {
+    const { root, zipBuffer } = await exported();
+    // An export made before the exclusion still carries the
+    // key file; importing it must not restore key material.
+    const JSZip = (await import("jszip")).default;
+    const oldZip = await JSZip.loadAsync(zipBuffer);
+    oldZip.file("secure-storage.json", JSON.stringify({ "my-plugin": { key: "secret" } }));
+    const oldBuffer = await oldZip.generateAsync({ type: "nodebuffer" });
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-fresh-"));
+    const freshBase = path.join(fresh, "base");
+    const freshUserData = path.join(fresh, "userData");
+    const zipPath = path.join(root, "old-export.zip");
+    fs.writeFileSync(zipPath, oldBuffer);
+    const { importExport } = makeExport(freshBase, freshUserData, null);
+    await importExport(zipPath);
+    expect(fs.existsSync(path.join(freshUserData, "secure-storage.json"))).toBe(false);
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(fresh, { recursive: true, force: true });
   });

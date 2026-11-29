@@ -74,6 +74,7 @@ interface BowerbirdAPI {
   aiChat(opts: { base: string; model: string; messages: Array<{ role: string; content: string }> }): Promise<string>;
   aiHasKey(): Promise<boolean>;
   aiSetKey(key: string): Promise<boolean>;
+  aiKeyNotice(): Promise<string | null>;
   openExternal(target: string): Promise<void>;
   getAppSettings(): Promise<{ corner: string; panelOrder?: string[]; panelWidth?: number; dockVisible?: boolean; shortcuts?: Record<string, string>; hardwareAcceleration?: boolean }>;
   setPanelWidth(width: number): Promise<number>;
