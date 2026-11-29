@@ -79,13 +79,17 @@ button {
   flex: none;
   height: 48px;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: 1fr minmax(150px, 360px) 1fr;
   align-items: center;
   gap: 12px;
   padding: 0 16px;
   background: #fff;
   border-bottom: 1px solid var(--separator);
   -webkit-app-region: drag;
+  /* The bar is its own container: the name and the saved
+     label hide when the main column narrows (wide dock,
+     narrow window), so the bar always fits its column. */
+  container-type: inline-size;
 }
 
 #title-bar-left {
@@ -93,6 +97,21 @@ button {
   align-items: center;
   gap: 12px;
   -webkit-app-region: drag;
+}
+
+/* Narrow bar: the app name goes first, then the saved
+   label — the search box never drops below its 150px
+   floor, and the window controls never leave the bar. */
+@container (max-width: 580px) {
+  #title-bar-name {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  #title-bar-left .saved-label {
+    display: none;
+  }
 }
 
 #title-bar-name {
@@ -2458,7 +2477,8 @@ body.platform-linux #title-bar button.win-close:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: min(360px, 60vw);
+  /* No width of its own: the box fills its grid track,
+     which caps it at 360px and shrinks it with the bar. */
   /* Fixed height: the bar must not grow when the clear button or the
      match count appear. 34px = 22px clear button + 6px padding each side. */
   height: 34px;
