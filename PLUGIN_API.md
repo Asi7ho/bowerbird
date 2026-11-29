@@ -132,4 +132,4 @@ Use the core tokens, not hard-coded copies: SF type, ink `#1D1D1F`, grey `#6e6e7
 
 ## Bundled and first-party plugins
 
-Plugins in `plugins/` ship inside the app and use exactly this API, no backdoors. See `plugins/README.md`. The built-in UI in `src/ui/` is built on the same API, loaded the same way, under a manifest with the same permissions — the only difference is loading. See `ARCHITECTURE.md`.
+Plugins in `plugins/` ship inside the app and use exactly this API, no backdoors. See `plugins/README.md`. The built-in UI in `src/ui/` is built on the same API, under a manifest with the same permissions — but it runs trusted: the host marks it first-party, which lets it dispatch on behalf of the user and the core and emit core events, where a third-party plugin can only affect its own registrations. See `ARCHITECTURE.md`.
