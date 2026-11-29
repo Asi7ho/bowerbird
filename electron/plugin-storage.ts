@@ -6,6 +6,18 @@
 import { app, safeStorage } from "electron";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+  loadSecureStore,
+  migrateSecureStore as migrateSecureStoreIn,
+  readSecureValue as readSecureValueFrom,
+  saveSecureStore,
+  writeSecureValue as writeSecureValueTo,
+  type SecureBackend,
+  type SecureMigration,
+  type SecureStore,
+} from "./secure-store";
+
+export type { SecureEntry, SecureStore } from "./secure-store";
 
 export function pluginCandidates(): Array<{ dir: string; source: "user" | "bundled" }> {
   const out: Array<{ dir: string; source: "user" | "bundled" }> = [];
@@ -79,77 +91,67 @@ export function savePluginStorage(data: Record<string, Record<string, unknown>>)
 }
 
 // Secure storage: for secrets like an AI provider key, which
-// must survive restarts but must not sit in plain text in
+// must survive restarts but must never sit in plain text in
 // plugin-storage.json. On macOS this is the Keychain, via
-// safeStorage; where the OS cannot encrypt (some Linux
-// setups), the value is still stored, but flagged plain, and
-// the plugin UI says so plainly instead of pretending it
-// is encrypted. Secure values live in their own file, so a
-// plain storage read can never return a secret by accident.
-export interface SecureEntry {
-  encrypted: boolean;
-  value: string;
-}
-export type SecureStore = Record<string, Record<string, SecureEntry>>;
+// safeStorage. A secret is never written in plain text: when
+// the OS cannot encrypt, the write is refused and the caller
+// is told so. The store itself lives in electron/secure-store.ts;
+// this module only adapts the real safeStorage and the file
+// path. Secure values live in their own file, so a plain
+// storage read can never return a secret by accident.
 export function secureStoragePath(): string {
   return path.join(app.getPath("userData"), "secure-storage.json");
 }
 export function loadSecureStorage(): SecureStore {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(secureStoragePath(), "utf8"));
-    if (parsed && typeof parsed === "object") return parsed;
-  } catch {
-    // No file yet.
-  }
-  return {};
+  return loadSecureStore(secureStoragePath());
 }
 export function saveSecureStorage(data: SecureStore): void {
-  const file = secureStoragePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
+  saveSecureStore(secureStoragePath(), data);
 }
+const electronSecureBackend: SecureBackend = {
+  isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+  encryptString: (value: string) => safeStorage.encryptStringAsync(value),
+  decryptString: async (data: Buffer): Promise<string> => {
+    // decryptStringAsync resolves to { result, shouldReEncrypt },
+    // not a bare string like the old sync decryptString.
+    // The defensive string branch stays: an older Electron
+    // returned the bare string, and a secret must not be
+    // dropped silently if the shape ever differs again.
+    const out: unknown = await safeStorage.decryptStringAsync(data);
+    if (typeof out === "string") return out;
+    if (out && typeof out === "object" && typeof (out as { result: unknown }).result === "string") {
+      return (out as { result: string }).result;
+    }
+    throw new Error("could not decrypt the stored value");
+  },
+};
 // Read one secret from the main-process store, decrypting
 // it here so the value never crosses into the renderer.
 // Used by ai-chat (the AI key) and by the generic
 // secure-storage-get handler below.
 export async function readSecureValue(pluginId: string, key: string): Promise<string | null> {
-  const data = loadSecureStorage();
-  const per = data[pluginId];
-  if (!per || typeof per !== "object" || !per[key]) return null;
-  const entry = per[key];
-  if (entry.encrypted) {
-    try {
-      // decryptStringAsync resolves to { result, shouldReEncrypt },
-      // not a bare string like the old sync decryptString.
-      // The defensive string branch stays: an older Electron
-      // returned the bare string, and a secret must not be
-      // dropped silently if the shape ever differs again.
-      const out: unknown = await safeStorage.decryptStringAsync(Buffer.from(entry.value, "base64"));
-      if (typeof out === "string") return out;
-      if (out && typeof out === "object" && typeof (out as { result: unknown }).result === "string") {
-        return (out as { result: string }).result;
-      }
-      return null;
-    } catch { return null; }
-  }
-  return entry.value ?? null;
+  return readSecureValueFrom(loadSecureStorage(), electronSecureBackend, pluginId, key);
 }
 export async function writeSecureValue(pluginId: string, key: string, value: string): Promise<boolean> {
   const data = loadSecureStorage();
-  let per = data[pluginId];
-  if (!per || typeof per !== "object") { per = {}; data[pluginId] = per; }
-  if (await secureStorageAvailable()) {
-    per[key] = { encrypted: true, value: (await safeStorage.encryptStringAsync(String(value))).toString("base64") };
-  } else {
-    per[key] = { encrypted: false, value: String(value) };
-  }
+  const ok = await writeSecureValueTo(data, electronSecureBackend, pluginId, key, value);
   saveSecureStorage(data);
-  return secureStorageAvailable();
+  return ok;
 }
 export async function secureStorageAvailable(): Promise<boolean> {
   // The sync isEncryptionAvailable is deprecated in
   // Electron 45; the async form is the same check.
-  try { return await safeStorage.isAsyncEncryptionAvailable(); } catch { return false; }
+  try { return await electronSecureBackend.isEncryptionAvailable(); } catch { return false; }
+}
+// Move plaintext entries from an older version into the
+// secure store, or delete them where there is no secure
+// store to move them to. The outcome is returned so the
+// caller can say which keys were removed.
+export async function migrateSecureStore(): Promise<SecureMigration> {
+  const data = loadSecureStorage();
+  const outcome = await migrateSecureStoreIn(data, electronSecureBackend);
+  if (outcome.migrated.length > 0 || outcome.removed.length > 0) {
+    saveSecureStorage(data);
+  }
+  return outcome;
 }
