@@ -35,6 +35,12 @@ describe("isPrivateHost", () => {
     ["192.168.1.1", true],
     ["169.254.1.1", true],
     ["0.0.0.0", true],
+    ["0.1.2.3", true],
+    ["100.64.0.1", true],
+    ["100.127.255.255", true],
+    ["100.128.0.1", false],
+    ["app.localhost", true],
+    ["localhost.localdomain", true],
     ["8.8.8.8", false],
     ["93.184.216.34", false],
     ["example.com", false],
@@ -59,6 +65,8 @@ describe("isPrivateHost", () => {
     expect(isPrivateHost(hostOf("http://[::ffff:0a00:1]/"))).toBe(true);
     expect(isPrivateHost(hostOf("http://[::ffff:c0a8:101]/"))).toBe(true);
     expect(isPrivateHost(hostOf("http://[::ffff:808:808]/"))).toBe(false);
+    expect(isPrivateHost(hostOf("http://[::ffff:6440:1]/"))).toBe(true);
+    expect(isPrivateHost(hostOf("http://[::ffff:0:1]/"))).toBe(true);
   });
 
   it("catches hex, octal and decimal IPv4, which the URL parser normalises", () => {
