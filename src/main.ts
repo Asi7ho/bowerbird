@@ -24,6 +24,7 @@ import * as coreToolbar from "./ui/toolbar";
 import { S } from "./ui/board-state";
 import { measureNoteCardHeight } from "./ui/text-measure";
 import { showRecoveryOffer } from "./ui/recovery-dialog";
+import { showExternalChangeDialog } from "./ui/external-change-dialog";
 import {
   Board, Camera, Item, Layer, Pt, ShapeKind, Size, StrokeGradient,
   applyColourDataPatch, boardGet, centre, clampZoom, createLayer, defaultLayer, deleteLayer, elementPoint, elementSize,
@@ -169,6 +170,7 @@ C.cards = createCardRenderer({
 // and refresh the Settings canvas controls after an undo.
 C.undoStore = createUndoStore({
   getBoard: () => C.board,
+  boardDir: () => C.boardDir,
   getSelected: () => C.selected,
   setSelected: (ids) => { C.selected = ids; },
   clearEditing: () => { boardClearEditing(); },
@@ -176,7 +178,7 @@ C.undoStore = createUndoStore({
   requestRender: () => boardRender(),
   refreshSettings: () => { refreshSettingsUI(); },
   toast,
-  onSaveRefused: () => { void reloadFromDisk("refused"); },
+  onSaveRefused: () => { void handleExternalBoardChange("refused"); },
 });
 
 // The settings window is a first-party plugin (core-settings).
@@ -229,12 +231,11 @@ function clearSearchGhostIfVisible(): void {
 // Reload the board from disk, like a same-board restore —
 // the undo stack survives (loadBoardFromJson keeps it for
 // the same folder), the redo chain clears — and tell plugins
-// the content changed. Two callers: a genuine external
-// change (an agent or a script rewrote board.json), and a
-// refused save (the guard found the disk changed). The
-// refused case says where the local edits went: they are
-// preserved in the recovery journal, restorable from the
-// Boards panel's Versions section.
+// the content changed. Called only from
+// handleExternalBoardChange, once the conflict question is
+// settled. The refused case says where the local edits went:
+// they are preserved in the recovery journal, restorable
+// from the Boards panel's Versions section.
 async function reloadFromDisk(reason: "external" | "refused"): Promise<void> {
   try {
     const reloaded = await api.loadBoard();
@@ -247,6 +248,50 @@ async function reloadFromDisk(reason: "external" | "refused"): Promise<void> {
   } catch {
     // A reload that fails leaves the current board alone.
   }
+}
+// An external change to the board file: follow it live when
+// the board is clean, or ask when local work would be lost.
+// Two triggers: the watcher (an agent or a script rewrote
+// board.json) and a refused save (the guard found the disk
+// changed). One dialog at a time; saves stay blocked while
+// it is open, so no write can land over the outside edit
+// before the user chooses.
+let externalChangeOpen = false;
+async function handleExternalBoardChange(reason: "external" | "refused"): Promise<void> {
+  if (externalChangeOpen) return;
+  // No local unsaved changes — a camera-only move does not
+  // count — so the disk board wins with no question. An
+  // in-progress note edit counts as unsaved even before it
+  // is committed to the board.
+  if (!C.undoStore.hasUnsavedChanges() && boardGetEditingId() === null) {
+    await reloadFromDisk(reason);
+    return;
+  }
+  externalChangeOpen = true;
+  C.undoStore.setSaveBlocked(true);
+  showExternalChangeDialog({
+    onReload: async () => {
+      // Commit an in-progress note edit first, so the text
+      // lands in the board the journal preserves.
+      boardCommitEditing();
+      try { api.recoveryWriteSync(JSON.stringify(C.board)); } catch { /* the reload still proceeds */ }
+      externalChangeOpen = false;
+      C.undoStore.setSaveBlocked(false);
+      await reloadFromDisk(reason);
+    },
+    onKeepMine: async () => {
+      await api.resolveExternalChange();
+      externalChangeOpen = false;
+      C.undoStore.setSaveBlocked(false);
+      // The dialog opening focused its button, which
+      // blurred an in-progress note edit: the blur
+      // committed the text into the board while saves
+      // were blocked, so the change is sitting in memory
+      // unsaved. Flush it now that saves can land again.
+      C.undoStore.save();
+      toast("Kept your changes");
+    },
+  });
 }
 function zoomAt(screen: Pt, factor: number): void {
   Object.assign(C.board.camera, zoomCamera(C.board.camera, screen, factor));
@@ -504,10 +549,9 @@ async function init(): Promise<void> {
   // it is undoable, and the first saved change pushes it as step 1.
   C.undoStore.resetUndo();
   // Live follow: an agent or a script rewrote board.json on disk.
-  // Reload it like a same-board restore — the undo stack survives
-  // (loadBoardFromJson keeps it for the same folder), the redo
-  // chain clears — and tell plugins the content changed.
-  api.onExternalBoardChange(() => void reloadFromDisk("external"));
+  // A clean board reloads at once; a board with unsaved work
+  // asks first, so the outside edit never silently discards it.
+  api.onExternalBoardChange(() => void handleExternalBoardChange("external"));
   // Live imports: a source file changed on disk — re-import
   // the group linked to it.
   api.onSourceChanged((ev) => void C.drops.refreshSource(ev.path, { exists: ev.exists, size: ev.size, mtimeMs: ev.mtimeMs }));

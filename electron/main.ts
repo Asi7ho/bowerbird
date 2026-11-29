@@ -232,7 +232,19 @@ function boardDir(): string {
 // file watch. The debounced re-read compares against the last
 // content the app wrote, so its own saves never trigger a reload.
 let boardWatcher: fs.FSWatcher | null = null;
-let lastSavedJson: string | null = null;
+// The content the app last read or wrote, per board folder.
+// A save is bound to the board it was taken from, so the
+// live-follow guard needs the baseline of THAT board, not
+// of whichever board is current when the write lands.
+const lastSavedByDir = new Map<string, string>();
+function lastSavedFor(dir: string): string | null {
+  return lastSavedByDir.get(path.resolve(dir)) ?? null;
+}
+function setLastSaved(dir: string, json: string | null): void {
+  const key = path.resolve(dir);
+  if (json === null) lastSavedByDir.delete(key);
+  else lastSavedByDir.set(key, json);
+}
 let boardWatchTimer: NodeJS.Timeout | null = null;
 // Board folders with a recovery offer outstanding: the journal
 // holds edits board.json does not, and the user has not chosen
@@ -259,8 +271,8 @@ function startBoardWatcher(): void {
         try {
           json = fs.readFileSync(boardPath(), "utf8");
         } catch { return; }
-        if (json === lastSavedJson) return; // the app's own save
-        lastSavedJson = json;
+        if (json === lastSavedFor(boardDir())) return; // the app's own save
+        setLastSaved(boardDir(), json);
         boardView?.webContents.send("bowerbird:board-changed-external");
       }, 300);
     });
@@ -816,7 +828,7 @@ function registerIpc(): void {
           fs.writeFileSync(file, json);
           // The app wrote this, not an external writer: record
           // it so the watcher does not treat it as one.
-          lastSavedJson = json;
+          setLastSaved(dir, json);
         }
       } catch { /* old reference stays, video still opens outside */ }
     }
@@ -824,7 +836,7 @@ function registerIpc(): void {
     // content the app last read or wrote. A save that finds
     // different content on disk knows an external writer
     // changed it since.
-    if (json) lastSavedJson = json;
+    if (json) setLastSaved(dir, json);
     // Crash recovery: the journal holds edits board.json
     // does not — a kill, a crash, or a refused save since
     // the last save landed. No board file at all plus a
@@ -844,26 +856,50 @@ function registerIpc(): void {
     // The renderer gets the board with relative asset paths
     // resolved against its folder, so a board carried over
     // from another machine loads with absolute paths it can
-    // serve. lastSavedJson stays the raw on-disk content,
+    // serve. The baseline stays the raw on-disk content,
     // or the guard would mistake the resolution for an
     // external edit and refuse the next save.
     const resolvedJson = json ? resolveBoardAssetPaths(json, dir) : json;
     return { json: resolvedJson, board_path: file, board_dir: dir, panelOrder: [...panelOrder], buildId: buildId(), recovery, ...showcase };
   });
 
+  // A save may only name a board folder: the default
+  // board's folder, a folder under boards/, or the board
+  // the app is on now (which covers a board path set by
+  // the environment in tests). Anything else — a path the
+  // renderer invented — is refused, so a save can never
+  // write outside the boards.
+  function isBoardDir(dir: unknown): dir is string {
+    if (typeof dir !== "string" || dir === "") return false;
+    const resolved = path.resolve(dir);
+    if (resolved === path.resolve(boardDir())) return true;
+    if (resolved === path.resolve(defaultBaseDir())) return true;
+    return path.dirname(resolved) === path.resolve(boardsDir());
+  }
+  function resolveSaveDir(dir: unknown): string {
+    if (dir === undefined || dir === null) return boardDir();
+    if (isBoardDir(dir)) return path.resolve(dir);
+    throw new Error("save-board: not a board folder");
+  }
+
   // Write the board JSON to disk (tmp + rename), with the
   // live-follow guard. Returns false when an external
   // writer changed the file since the app last read or
   // wrote it — the caller's board is stale and must reload
-  // instead of overwriting. Shared by the async save and
-  // the synchronous unload flush.
-  function saveBoardJson(json: string): boolean {
+  // instead of overwriting. The write goes to the board
+  // the save was taken from (dir), not to whichever board
+  // is current when the write lands: a save dispatched
+  // before a board switch must not land in the new board's
+  // file. Shared by the async save and the synchronous
+  // unload flush.
+  function saveBoardJson(json: string, dir?: unknown): boolean {
     // Every other write path is capped (embed-file-bytes is
     // 50 MB); a 2,000-card board is ~300 KB, so the same cap
     // here leaves absurd saves no room to block the main
     // process or fill the disk in one call.
     if (json.length > 50000000) return false;
-    const file = boardPath();
+    const targetDir = resolveSaveDir(dir);
+    const file = path.join(targetDir, "board.json");
     // Live-follow guard: if the file on disk changed since the
     // app last read or wrote it, an external writer (the CLI
     // agent, a script) changed it. Overwriting would silently
@@ -880,8 +916,12 @@ function registerIpc(): void {
     // on disk" for work the user had just lost.
     try {
       const onDisk = fs.readFileSync(file, "utf8");
-      if (lastSavedJson !== null && onDisk !== lastSavedJson) {
-        lastSavedJson = onDisk;
+      if (lastSavedFor(targetDir) !== null && onDisk !== lastSavedFor(targetDir)) {
+        // The guard stays armed: do not re-baseline here.
+        // The renderer's reload (or its "keep mine") is
+        // what re-baselines — a save dispatched between
+        // the refusal and the reload landing must still
+        // refuse, or it would overwrite the outside edit.
         if (boardWatchTimer) { clearTimeout(boardWatchTimer); boardWatchTimer = null; }
         return false;
       }
@@ -890,25 +930,44 @@ function registerIpc(): void {
     const tmp = file + ".tmp";
     fs.writeFileSync(tmp, json);
     fs.renameSync(tmp, file);
-    lastSavedJson = json;
+    setLastSaved(targetDir, json);
     // A fresh board has no folder until this first save, so a
     // watcher started at launch could not attach then — start
     // it now that the folder exists.
-    if (!boardWatcher) startBoardWatcher();
-    maybeBackup(path.dirname(file), json);
+    if (!boardWatcher && targetDir === path.resolve(boardDir())) startBoardWatcher();
+    maybeBackup(targetDir, json);
     return true;
   }
 
-  ipcMain.handle("bowerbird:save-board", (_event, json: string) => {
-    return saveBoardJson(json);
+  ipcMain.handle("bowerbird:save-board", (_event, json: string, dir?: unknown) => {
+    return saveBoardJson(json, dir);
+  });
+
+  // "Keep my changes" after an external edit: the disk
+  // board is the one being kept over, so back it up first
+  // (Versions), then re-baseline the guard to the disk
+  // content so the next save can land. The board file
+  // itself is untouched — the next save overwrites it.
+  ipcMain.handle("bowerbird:resolve-external-change", () => {
+    const dir = boardDir();
+    const file = boardPath();
+    try {
+      const onDisk = fs.readFileSync(file, "utf8");
+      try { makeBackup(dir, onDisk); } catch { /* the resolution still proceeds */ }
+      setLastSaved(dir, onDisk);
+      if (boardWatchTimer) { clearTimeout(boardWatchTimer); boardWatchTimer = null; }
+      return true;
+    } catch {
+      return false;
+    }
   });
 
   // Unload flush: an async invoke may not complete before
   // the window closes, so a camera move made just before
   // quitting would be lost. Only the unload flush uses
   // this; ordinary saves stay async.
-  ipcMain.on("bowerbird:save-board-sync", (event, json: string) => {
-    event.returnValue = saveBoardJson(json);
+  ipcMain.on("bowerbird:save-board-sync", (event, json: string, dir?: unknown) => {
+    event.returnValue = saveBoardJson(json, dir);
   });
 
   // Delete/reset: remove everything saved in the whiteboard — the
@@ -1350,7 +1409,7 @@ function registerIpc(): void {
     return listBoards();
   });
   ipcMain.handle("bowerbird:create-board", (_event, name: unknown) => createBoard(name));
-  ipcMain.handle("bowerbird:switch-board", (_event, name: unknown) => { const out = switchBoard(name); lastSavedJson = out.json; startBoardWatcher(); return { ...out, json: resolveBoardAssetPaths(out.json, out.board_dir) }; });
+  ipcMain.handle("bowerbird:switch-board", (_event, name: unknown) => { const out = switchBoard(name); setLastSaved(out.board_dir, out.json); startBoardWatcher(); return { ...out, json: resolveBoardAssetPaths(out.json, out.board_dir) }; });
   ipcMain.handle("bowerbird:rename-board", (_event, oldName: unknown, newName: unknown) => { const out = renameBoard(oldName, newName); startBoardWatcher(); return out; });
   ipcMain.handle("bowerbird:delete-board", (_event, name: unknown, opts?: { confirmed?: boolean }) => {
     // Destructive: the caller must pass { confirmed: true } after
@@ -1426,7 +1485,7 @@ function registerIpc(): void {
     // so the watcher does not fire a second reload (and a
     // misleading "Board updated on disk" toast) right after
     // "Backup restored".
-    lastSavedJson = out.json;
+    setLastSaved(boardDir(), out.json);
     // The restore supersedes any journalled edits to the old
     // board: the journal holds a board board.json no longer
     // is, so the next load would offer to "restore" it and
@@ -1471,7 +1530,7 @@ function registerIpc(): void {
     // board that was current at export time, resolved to
     // this machine, ready to load; the board.json files on
     // disk keep their relative paths, so the folders stay
-    // portable. lastSavedJson is the raw on-disk content, or
+    // portable. The baseline is the raw on-disk content, or
     // the guard would mistake the resolution for an external
     // edit.
     const picked = await dialog.showOpenDialog({
@@ -1485,9 +1544,9 @@ function registerIpc(): void {
     } catch { /* a board that cannot be backed up still imports */ }
     const out = await importExport(picked.filePaths[0]);
     try {
-      lastSavedJson = fs.readFileSync(out.board_path, "utf8");
+      setLastSaved(path.dirname(out.board_path), fs.readFileSync(out.board_path, "utf8"));
     } catch {
-      lastSavedJson = null;
+      setLastSaved(path.dirname(out.board_path), null);
     }
     startBoardWatcher();
     return out;

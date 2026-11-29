@@ -377,7 +377,7 @@ export async function loadBoardFromJson(ctx: BootContext, json: string, dir: str
 export async function switchToBoard(ctx: BootContext, name: string, preserveUndo = false): Promise<boolean> {
   try {
     boardCommitEditing();
-    await api.saveBoard(JSON.stringify(ctx.board));
+    await api.saveBoard(JSON.stringify(ctx.board), ctx.boardDir);
     ctx.search.flushContextIndex();
     const loaded = await api.switchBoard(name);
     await loadBoardFromJson(ctx, loaded.json, loaded.board_dir, preserveUndo);

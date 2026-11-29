@@ -24,6 +24,10 @@ interface UndoState {
 
 interface UndoContext {
   getBoard(): Board;
+  // The folder of the board the store is saving: a save
+  // is bound to the board it was taken from, so it is
+  // read at dispatch, not when the write lands.
+  boardDir(): string;
   getSelected(): number[];
   setSelected(ids: number[]): void;
   clearEditing(): void;
@@ -48,6 +52,16 @@ export interface UndoStore {
   // is not written, so the unload flush can never overwrite
   // a restore with the stale board it replaced.
   saveSync(): boolean;
+  // Whether the board holds content that has not landed on
+  // disk — the question behind the external-change conflict:
+  // a board with nothing unsaved follows an outside edit
+  // automatically, a board with unsaved work asks first.
+  hasUnsavedChanges(): boolean;
+  // While set, save() dispatches nothing and saveSync()
+  // writes nothing: the external-change dialog blocks saves
+  // while it is open, so no write can land over the outside
+  // edit before the user chooses reload or keep mine.
+  setSaveBlocked(blocked: boolean): void;
   undo(): boolean;
   redo(): boolean;
   canUndo(): boolean;
@@ -66,6 +80,18 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
   // still counts as a change here and still writes to disk.
   let lastSeenContentKey: string | null = null;
   let lastSeenCameraJson: string | null = null;
+  // The content key of the board as it last landed on disk
+  // (a loaded board, or a save that returned ok). Separate
+  // from lastSeenContentKey, which is set at dispatch: a
+  // refused save clears the seen keys so the next save
+  // retries, but the landed key keeps the truth — the edit
+  // still has not reached disk, so the board still counts
+  // as unsaved.
+  let lastLandedContentKey: string | null = null;
+  // While the external-change dialog is open, no save may
+  // dispatch: a write landing before the user chooses would
+  // overwrite the outside edit the dialog is asking about.
+  let saveBlocked = false;
   // Async saves in flight: save() marks a change as seen
   // when it dispatches the write, but the write lands
   // later. While a write is in flight the flush (saveSync)
@@ -93,6 +119,11 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
     const cameraJson = JSON.stringify(ctx.getBoard().camera);
     const contentChanged = contentKey !== lastSeenContentKey;
     const cameraChanged = cameraJson !== lastSeenCameraJson;
+    // Blocked (the external-change dialog is open): return
+    // the shape a caller needs, but capture no undo step
+    // and dispatch nothing — the change stays unsaved until
+    // the dialog closes and the next save retries it.
+    if (saveBlocked) return { itemsJson, contentKey };
     // Nothing changed since the last save: a plain click
     // on an already-top card, a pan back to the same view,
     // a save() call with no mutation behind it. No disk
@@ -138,7 +169,7 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
       api.recoveryWriteSync(boardJson);
     } catch { /* the save below still proceeds */ }
     savesInFlight++;
-    api.saveBoard(boardJson).then(
+    api.saveBoard(boardJson, ctx.boardDir()).then(
       (ok) => {
         // A refused save — an external writer changed the file,
         // or the board is absurdly large — is a failure too:
@@ -153,6 +184,8 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
           ctx.onSaveRefused?.();
         } else {
           emitPluginEvent("saved");
+          // The board on disk now holds this content.
+          lastLandedContentKey = contentKey;
           // The save landed: clear the journal, but only if
           // it still holds this board — a later save's journal
           // write can land between this save and its clear,
@@ -200,16 +233,36 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
     try {
       api.recoveryWriteSync(boardJson);
     } catch { /* the save below still proceeds */ }
+    // Blocked (the external-change dialog is open): the
+    // journal above preserves the edit, but board.json is
+    // not written — the outside edit must survive until
+    // the user chooses.
+    if (saveBlocked) return false;
     let ok = false;
     try {
-      ok = api.saveBoardSync(boardJson);
+      ok = api.saveBoardSync(boardJson, ctx.boardDir());
     } catch {
       return false;
+    }
+    if (ok) {
+      lastLandedContentKey = contentKey;
     }
     if (ok && typeof api.recoveryClear === "function") {
       void api.recoveryClear(boardJson).catch(() => undefined);
     }
     return ok;
+  }
+
+  // Content-only: a camera move is not unsaved work, so a
+  // board the user only panned still follows an outside
+  // edit automatically.
+  function hasUnsavedChanges(): boolean {
+    const itemsJson = JSON.stringify(ctx.getBoard().items);
+    return contentKeyFor(itemsJson) !== lastLandedContentKey;
+  }
+
+  function setSaveBlocked(blocked: boolean): void {
+    saveBlocked = blocked;
   }
 
   // ---------------------------------------------------------------- undo / redo
@@ -429,6 +482,9 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
     const itemsJson = JSON.stringify(ctx.getBoard().items);
     lastSeenContentKey = contentKeyFor(itemsJson);
     lastSeenCameraJson = JSON.stringify(ctx.getBoard().camera);
+    // The loaded board is the landed board: it is what the
+    // file holds, so nothing counts as unsaved against it.
+    lastLandedContentKey = lastSeenContentKey;
   }
   // Undo is per board, not per app: each board keeps its own
   // stack in this map, keyed by its folder, so creating a new
@@ -490,6 +546,8 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
     save,
     saveWithoutUndo,
     saveSync,
+    hasUnsavedChanges,
+    setSaveBlocked,
     undo,
     redo,
     canUndo,

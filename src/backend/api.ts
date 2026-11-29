@@ -6,11 +6,18 @@ import type { PluginManifest } from "../plugins/host";
 interface BowerbirdAPI {
   platform: string;
   loadBoard(): Promise<{ json: string | null; board_path: string; board_dir: string; pdf_size_bytes: number; video_size_bytes: number; model_size_bytes: number; psd_size_bytes: number; ai_size_bytes: number; panelOrder?: string[]; buildId?: string; recovery?: { hasRecovery: boolean; savedAt: number | null } }>;
-  saveBoard(json: string): Promise<boolean>;
-  saveBoardSync(json: string): boolean;
+  // Every save names the board folder it was taken from,
+  // so a save dispatched before a board switch lands in
+  // that board's file, not the board open when it lands.
+  saveBoard(json: string, boardDir: string): Promise<boolean>;
+  saveBoardSync(json: string, boardDir: string): boolean;
   // Called when board.json changed on disk to content the app did
   // not write (an agent or a script): the renderer reloads it.
   onExternalBoardChange(cb: () => void): void;
+  // "Keep my changes" after an external edit: backs the disk
+  // board up (Versions) and re-baselines the live-follow
+  // guard, so the next save can overwrite it.
+  resolveExternalChange(): Promise<boolean>;
   // Live imports: tell the main process which board-local
   // source files to watch, and hear when one changes on disk.
   setWatchedSources(paths: string[]): Promise<boolean>;
