@@ -63,7 +63,9 @@ unless `display-name.txt` says otherwise.
   "next_group": 1,
   "bg": "#FFFFFF",
   "grid": "Dots",
-  "groups": { "1": { "label": "Group 1" } }
+  "groups": { "1": { "label": "Group 1" } },
+  "layers": [ { "id": "default", "name": "Layer 1", "visible": true, "locked": false } ],
+  "extensions": { "<plugin-id>": { ... } }
 }
 ```
 
@@ -87,6 +89,8 @@ unless `display-name.txt` says otherwise.
   `mtimeMs` of the file as last imported); the app re-imports
   the file when it changes on disk. Absent when the board has
   no groups.
+- `layers` — the layers, bottom-to-top in array order: each `{ "id", "name", "visible", "locked" }`. Optional, so an old board with no layers heals to a single default layer on load.
+- `extensions` — per-board plugin data, namespaced by plugin id: `{ "<plugin-id>": ... }`. Each plugin sees only its own entry; it travels with the board — saved, undone and deleted with it.
 - `bg` — the canvas background colour. `grid` is `Dots`, `Lines`
   or `Off`.
 - Unknown top-level fields are carried through load and save
@@ -119,7 +123,7 @@ An item:
 | `Audio` | `path`, `title?`, `transcript?` (the on-device speech-to-text of a voice recording, when it has one) |
 | `Video` | `source`, `remote` (bool), `size_bytes`, `poster?`, `duration?` |
 | `Model3D` | `path`, `size_bytes` (a `.glb`, `.obj`, `.fbx`, `.stl`, `.usdz` or `.dae` file; drag on the model rotates it, the wheel pans/zooms the board, it turns slowly when idle) |
-| `Stroke` | `points` (`[{x, y}]`), `color`, `width`, `marker` (bool), `pressures?`, `pencil?` (true: a pencil stroke, drawn with a graphite texture) |
+| `Stroke` | `points` (`[{x, y}]`), `color`, `width`, `marker` (bool), `pressures?`, `pencil?` (true: a pencil stroke, drawn with a graphite texture), `opacity?` (0–1), `gradient?` (a linear gradient across the stroke — angle in degrees, 0 left to right, two or more stops; null or missing means solid in `color`) |
 | `Connector` | `from`, `to` (each `{"Item": id}` or `{"Point": {"x","y"}}`), `color` |
 | `Plugin` | `plugin`, `kind`, `data` (any JSON) |
 
