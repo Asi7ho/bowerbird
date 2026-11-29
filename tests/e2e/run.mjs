@@ -3638,6 +3638,54 @@ async function main() {
       assert.ok(row && row.width > 120);
     });
 
+    await check("a wide dock leaves the first panel tab clickable", async () => {
+      // A wide dock used to push the title bar's window
+      // controls over the first panel tab (the bar's content
+      // was wider than the main column), so a mouse click on
+      // that tab hit Close instead. Widen the dock to its
+      // 600px max by dragging the resize handle, then prove
+      // the controls stay inside the main column and the
+      // first tab answers a mouse click. The dock goes back
+      // to 290px afterwards, so later checks keep the usual
+      // board width.
+      const dockWidth = () => page.evaluate(() => parseFloat(document.querySelector("#plugin-panels")?.style.width || "290"));
+      const dragDockTo = async (target) => {
+        const cur = await dockWidth();
+        const handle = await page.locator(".panel-resize-handle").boundingBox();
+        assert.ok(handle);
+        await page.mouse.move(handle.x + handle.width / 2, 400);
+        await page.mouse.down();
+        await page.mouse.move(handle.x + handle.width / 2 - (target - cur), 400, { steps: 20 });
+        await page.mouse.up();
+        await waitFor("dock width " + target, async () => (await dockWidth()) === target ? true : null);
+      };
+      try {
+        await dragDockTo(600);
+        const geom = await page.evaluate(() => {
+          const r = (sel) => { const el = document.querySelector(sel); const b = el.getBoundingClientRect(); return { x: b.x, right: b.right }; };
+          const tab = document.querySelector(".plugin-tab");
+          const tb = tab.getBoundingClientRect();
+          const at = document.elementFromPoint(tb.x + tb.width / 2, tb.y + tb.height / 2);
+          return { controls: r("#window-controls"), dock: r("#plugin-panels"), tabHit: tab.contains(at) };
+        });
+        assert.ok(geom.controls.right <= geom.dock.x, "window controls must end before the dock starts");
+        assert.ok(geom.tabHit, "the first tab's centre must hit the tab, not the title bar");
+        const labels = await page.locator(".plugin-tab").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+        if (labels.length >= 2) {
+          await page.locator(".plugin-tab").nth(1).click();
+          await waitFor("second tab active", async () =>
+            (await page.evaluate(() => document.querySelector(".plugin-tab.active")?.getAttribute("aria-label"))) === labels[1] ? true : null,
+          );
+          await page.locator(".plugin-tab").first().click();
+          await waitFor("first tab active after a mouse click", async () =>
+            (await page.evaluate(() => document.querySelector(".plugin-tab.active")?.getAttribute("aria-label"))) === labels[0] ? true : null,
+          );
+        }
+      } finally {
+        await dragDockTo(290);
+      }
+    });
+
     await check("clicking a colour sets the pen, and recolours a selected stroke", async () => {
       await page.locator('.plugin-tab[aria-label="Color Management"]').click();
       await page.locator(".col-palette").first().waitFor({ timeout: READY_TIMEOUT_MS });
