@@ -2,10 +2,14 @@
 
 This is the stable shape of a Bowerbird board on disk, written down
 so anything that can run a shell can read and write a board with the
-app closed — an agent, a script, another editor. The app follows an
-externally changed board within about 300 ms (the file watcher
-debounces for 300 ms, then it reloads the board file; undo history
-survives, the redo chain clears).
+app closed — an agent, a script, another editor. The app watches
+the board file and follows an outside edit within about 300 ms
+(the file watcher debounces for 300 ms). The reload is automatic
+only when the board is clean and no note edit is in progress;
+otherwise the app shows a dialog — Reload takes the disk board,
+Keep mine leaves it alone until the next save overwrites it — and
+saves stay blocked until one is chosen. Undo history survives a
+reload, the redo chain clears.
 
 The format is versioned by this document, not by a field in the
 file: a board the app wrote is a board the CLI and the spec describe.
@@ -149,7 +153,14 @@ does not know.
   write is a corrupted board.
 - Keep `next_id` ahead of every item id. Keep every id unique.
 - A writer that changes a board the app has open does not need
-  to tell the app: the app watches the file and reloads it.
+  to tell the app: the app watches the file and reloads it —
+  automatically when the board is clean, through the dialog
+  above when the app holds unsaved edits.
+- The app's own save is refused when the file changed on disk
+  since the app last read or wrote it, instead of overwriting
+  the outside edit. The refused edits are preserved in the
+  recovery journal (see `electron/recovery.ts`, restorable from
+  Versions), and the app shows the dialog above.
 - Backups are the app's hourly copies of `board.json` in
   `backups/` (newest 10 kept). A backup is also made before a
   reset or a restore, so either can be undone. A writer should
