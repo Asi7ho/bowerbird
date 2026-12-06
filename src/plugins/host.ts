@@ -39,11 +39,29 @@ let host: PluginHost | null = null;
 let bridge: PluginBridge | null = null;
 let toolButtonsSynced = false;
 let pluginsReady = false;
-// In-flight toggles, one chain per plugin: a second toggle
-// for the same plugin waits for the first to settle (see
-// setPluginEnabled). One entry per plugin id; the map is
+// In-flight ops, one chain per plugin: a second op for the
+// same plugin waits for the first to settle (see
+// chainPluginOp). One entry per plugin id; the map is
 // bounded by the plugin count.
 const toggleChains = new Map<string, Promise<void>>();
+
+// Run one plugin's op after any earlier op for the same
+// plugin settles. Toggles and init-time activation share
+// this chain: a toggle landing while startup is still
+// activating the same plugin waits its turn instead of
+// interleaving — without this, a disable issued mid-activation
+// saw nothing active, skipped its deactivate, and the init
+// activation then finished and left the plugin on while the
+// map said off (the same inversion the chain fixed for two
+// toggles). A failed op must not break the chain for later
+// ones, so the stored promise never rejects; the returned
+// promise still carries the failure to its caller.
+function chainPluginOp(id: string, op: () => Promise<void>): Promise<void> {
+  const prev = toggleChains.get(id) ?? Promise.resolve();
+  const run = prev.then(op);
+  toggleChains.set(id, run.catch(() => undefined));
+  return run;
+}
 
 export function registerShellElements(els: Partial<ShellElements>): void {
   Object.assign(shell, els);
@@ -1565,6 +1583,16 @@ export async function initPlugins(
   } catch {
     // No map yet: everything is enabled.
   }
+  // Enqueue every first-party activation up front, in order,
+  // before awaiting any of them: each op waits for the
+  // previous plugin's activation, so they still activate one
+  // after the other, but a toggle for a plugin init has not
+  // reached yet already sits behind that plugin's activation
+  // in its chain instead of running ahead of it and being
+  // undone when the activation lands. A failed activation
+  // settles the sequence, it does not stop it.
+  let fpSeq: Promise<void> = Promise.resolve();
+  const fpOps: Array<{ op: Promise<void>; fp: (typeof firstParty)[number] }> = [];
   for (const fp of firstParty) {
     // A required plugin is always enabled, whatever the
     // enabled map says: a stale "false" in plugins.json
@@ -1582,8 +1610,17 @@ export async function initPlugins(
       loaded.set(fp.manifest.id, { manifest: fp.manifest, firstParty: true, firstPartyModule: fp.module, active: false, failed: false, error: null, module: null });
       continue;
     }
-    try {
+    const prev = fpSeq;
+    const op = chainPluginOp(fp.manifest.id, async () => {
+      await prev;
       await activateFirstPartyPlugin(fp.manifest, fp.module);
+    });
+    fpSeq = op.catch(() => undefined);
+    fpOps.push({ op, fp });
+  }
+  for (const { op, fp } of fpOps) {
+    try {
+      await op;
     } catch (e) {
       h.toast(`Built-in plugin ${fp.manifest.name} failed to load: ${String(e)}`);
     }
@@ -1599,10 +1636,26 @@ export async function initPlugins(
   for (const m of manifests) {
     loaded.set(m.id, { manifest: m, active: false, failed: false, error: null, module: null });
   }
+  // Same up-front enqueue as the first-party plugins above:
+  // each activation is in its plugin's chain before init
+  // awaits anything, so a toggle for a plugin later in the
+  // list waits for that plugin's activation instead of
+  // running ahead of it. tryActivateManifest never throws
+  // (a failure is recorded on the plugin), so these ops
+  // cannot reject.
+  let seq: Promise<void> = Promise.resolve();
+  const ops: Array<Promise<void>> = [];
   for (const m of manifests) {
     if (m.enabled === false) continue;
-    await tryActivateManifest(m);
+    const prev = seq;
+    const op = chainPluginOp(m.id, async () => {
+      await prev;
+      await tryActivateManifest(m);
+    });
+    seq = op.catch(() => undefined);
+    ops.push(op);
   }
+  for (const op of ops) await op;
   renderViewSwitcher();
   updatePanelDock();
   pluginsReady = true;
@@ -1628,11 +1681,10 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<vo
   // skipped its deactivate (nothing was active yet) and the
   // enable then activated a plugin the map says is off, and
   // the mirror left the map saying on while the plugin was off.
-  const prev = toggleChains.get(id) ?? Promise.resolve();
-  const run = prev.then(() => togglePluginEnabled(lp, enabled));
-  // A failed toggle must not break the chain for later ones.
-  toggleChains.set(id, run.catch(() => undefined));
-  await run;
+  // The same chain carries init-time activation (see
+  // chainPluginOp), so a toggle during startup waits for
+  // that plugin's activation to settle first.
+  await chainPluginOp(id, () => togglePluginEnabled(lp, enabled));
 }
 
 async function togglePluginEnabled(lp: LoadedPlugin, enabled: boolean): Promise<void> {
