@@ -1285,6 +1285,10 @@ function registerIpc(): void {
       dest = path.join(assets, ext ? `${stem}-${n}${ext}` : `${stem}-${n}`);
       n += 1;
     }
+    // Capped like embed-file-bytes: the copy lands in the
+    // board's assets, where board-local readers can then
+    // serve it, so an unbounded copy is an unbounded board.
+    if (fs.statSync(filePath).size > 50 * 1024 * 1024) throw new Error("file too large to embed");
     fs.copyFileSync(filePath, dest);
     return dest;
   });
