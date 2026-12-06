@@ -61,7 +61,7 @@ Or push a version tag (`v0.2.2`) and the release workflow builds all three and a
 ```
 electron/          main process (TypeScript, compiled to electron-dist/)
 src/               renderer: boot, backend, plugin host, UI
-src/backend/       headless core (model, search, media, undo, drops, api, cards, model3d, poster, welcome, ai-import, audio-peaks, import-types, live-import, markdown, psd-import, svg-import)
+src/backend/       headless core (model, search, media, undo, drops, api, cards, model3d, poster, welcome, ai-import, audio-peaks, import-types, live-import, markdown, psd-import, svg-import, layers, colour)
 src/plugins/       plugin host (host.ts plus host-cards, host-panels, host-state, host-views)
 src/ui/            first-party UI plugins; the board is split six ways (board, board-input, board-render, board-state, board-geometry, board-drag-preview)
 plugins/           bundled plugins
@@ -74,6 +74,7 @@ Checks:
 ```sh
 npm run typecheck
 npm run test:unit
+npm run test:coverage
 npm run build
 npm run test:e2e
 ```

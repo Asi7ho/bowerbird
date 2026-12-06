@@ -405,6 +405,9 @@ export interface PluginBridge {
   aiHasKey(): Promise<boolean>;
   aiSetKey(key: string): Promise<boolean>;
   aiKeyNotice(): Promise<string | null>;
+  // openExternal takes only an http(s) URL, a mailto: to
+  // wren7762@gmail.com with subject/body parameters only, or
+  // a board-local file — anything else is refused.
   openExternal(target: string): Promise<void>;
   listBackups(): Promise<Array<{ name: string; items: number; size: number }>>;
   listAllBackups(): Promise<Array<{ name: string; items: number; size: number; mtimeMs: number }>>;
