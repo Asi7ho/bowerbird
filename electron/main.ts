@@ -12,7 +12,8 @@
 // boards load as-is (an old embed:true flag is simply ignored).
 
 import { app, BaseWindow, BrowserWindow, WebContentsView, dialog, ipcMain, shell, protocol, screen } from "electron";
-import type { Rectangle } from "electron";
+import type { Rectangle, WebContents } from "electron";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createBackups } from "./backups";
@@ -678,6 +679,32 @@ function createWindow(): void {
 // A plugin is a subfolder with a manifest.json. Invalid manifests
 // are skipped, never fatal: one bad plugin must not break the list.
 const pluginDirs = new Map<string, string>(); // id -> folder, refreshed by listPlugins
+
+// The host gate token for bowerbird:set-plugin-enabled (see
+// the handler below): a random value main hands to the board
+// view's host once per page, which the host passes back on
+// every enabled-map write. A plugin calling the bridge
+// directly has no token, so main refuses it.
+let pluginGateToken: string | null = null;
+let pluginGateClaimedBy: WebContents | null = null;
+
+// Ids the app's own first-party plugins hold (src/main.ts,
+// initPlugins). listPlugins only sees plugin folders, so a
+// first-party id is invisible to the clash check below —
+// without this, installing over one would shadow it on the
+// next launch, and the routing gate relies on the palette id
+// belonging only to the palette. Keep this in step with the
+// first-party list in src/main.ts.
+const FIRST_PARTY_PLUGIN_IDS = new Set([
+  "core-board",
+  "core-draw",
+  "command-palette",
+  "core-settings",
+  "core-cards",
+  "core-toolbar",
+  "core-titlebar",
+  "core-search",
+]);
 
 function listPlugins(): Array<Record<string, unknown>> {
   const enabled = loadPluginEnabled();
@@ -1637,25 +1664,58 @@ function registerIpc(): void {
     return fs.readFileSync(realResolved, "utf8");
   });
   ipcMain.handle("bowerbird:get-plugin-enabled", () => loadPluginEnabled());
-  ipcMain.handle("bowerbird:set-plugin-enabled", (_event, pluginId: string, enabled: boolean) => {
+  // Hand the host its gate token. Only the board view — the
+  // renderer the host runs in — may claim it: the peek window
+  // shares the preload but never runs the host. The same sender
+  // may claim again after a reload (same WebContents); any
+  // other sender gets null. The preload lets only the first
+  // claim in a page through, and the host claims before any
+  // plugin activates, so a plugin claiming later gets nothing
+  // either way.
+  ipcMain.handle("bowerbird:claim-plugin-gate-token", (event) => {
+    if (event.sender !== boardView?.webContents) return null;
+    if (pluginGateClaimedBy && pluginGateClaimedBy !== event.sender) return null;
+    if (!pluginGateToken) {
+      pluginGateToken = crypto.randomBytes(32).toString("hex");
+      pluginGateClaimedBy = event.sender;
+    }
+    return pluginGateToken;
+  });
+  ipcMain.handle("bowerbird:set-plugin-enabled", (_event, pluginId: string, enabled: boolean, token: unknown) => {
+    // The token lives in the host, never on window: only the
+    // host — after its own plugins:install check — can change
+    // the enabled map. Settings toggles go through the host,
+    // so they stay frictionless; a plugin calling the bridge
+    // directly has no token and is refused here.
+    if (typeof token !== "string" || token !== pluginGateToken) throw new Error("plugin enable/disable requires the host gate token");
     const map = loadPluginEnabled();
     map[pluginId] = enabled === true;
     savePluginEnabled(map);
     return map[pluginId];
   });
   // Install a plugin, from any plugin with the
-  // plugins:install permission.
-  // Writes only to the user plugins folder, never to the
-  // bundled folder, and never overwrites an existing plugin:
-  // a clash is an error the caller shows, not a silent
-  // replacement.
-  ipcMain.handle("bowerbird:install-plugin", (_event, plugin: Record<string, unknown>) => {
+  // plugins:install permission. Writes only to the user
+  // plugins folder, never to the bundled folder, and never
+  // overwrites an existing plugin: a clash is an error the
+  // caller shows, not a silent replacement. Installing runs
+  // code, so the user confirms in a native dialog here, in
+  // the main process, after every check passes and before
+  // anything is written: a plugin calling the bridge
+  // directly cannot install silently — the person at the
+  // keyboard sees the name, id and permissions and can
+  // refuse, and refusing installs nothing.
+  ipcMain.handle("bowerbird:install-plugin", async (_event, plugin: Record<string, unknown>) => {
     if (!plugin || typeof plugin !== "object") throw new Error("bad plugin");
     const { id, name, description, permissions, mainCode, styleCode } = plugin;
     if (typeof id !== "string" || !/^[a-z0-9-]+$/.test(id)) throw new Error("plugin id must be lowercase letters, digits and hyphens");
     if (typeof name !== "string" || !name.trim() || typeof mainCode !== "string" || !mainCode.trim()) throw new Error("plugin name and code are required");
     if (mainCode.length > 200000 || (typeof styleCode === "string" && styleCode.length > 200000)) throw new Error("plugin code is too large");
     if (!Array.isArray(permissions) || permissions.some((p: unknown) => typeof p !== "string")) throw new Error("plugin permissions must be strings");
+    // A first-party id is not in listPlugins, so it needs its
+    // own check: installing over the palette (or Settings, or
+    // the board) would shadow the built-in plugin, and the
+    // routing gate trusts the palette id.
+    if (FIRST_PARTY_PLUGIN_IDS.has(id)) throw new Error(`a plugin called ${id} is built in and cannot be installed over`);
     const base = process.env.XDG_DATA_HOME
       ? process.env.XDG_DATA_HOME
       : path.join(process.env.HOME || ".", ".local", "share");
@@ -1669,6 +1729,23 @@ function registerIpc(): void {
     // routing gate relies on the palette id belonging only
     // to the bundled palette.
     if (listPlugins().some((p) => p.id === id)) throw new Error(`a plugin called ${id} is already installed`);
+    // Confirm first: the checks above run before the dialog,
+    // so a bad or colliding install is still a plain error
+    // with no popup, and a refused install writes nothing.
+    const { response } = await dialog.showMessageBox({
+      type: "question",
+      buttons: ["Install", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Install plugin?",
+      message: `Install plugin "${name.trim()}" (${id})?`,
+      detail:
+        `A plugin runs code in Bowerbird. Only install plugins you trust.` +
+        (permissions.length > 0
+          ? `\n\nRequests permissions: ${permissions.join(", ")}.`
+          : `\n\nRequests no permissions.`),
+    });
+    if (response !== 0) throw new Error("plugin install cancelled");
     const styles = typeof styleCode === "string" && styleCode.trim() ? ["style.css"] : [];
     const manifest = {
       apiVersion: "2",
