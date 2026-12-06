@@ -171,10 +171,18 @@ export function createUndoStore(ctx: UndoContext): UndoStore {
     savesInFlight++;
     api.saveBoard(boardJson, ctx.boardDir()).then(
       (ok) => {
-        // A refused save — an external writer changed the file,
-        // or the board is absurdly large — is a failure too:
-        // without this the title bar says "Saved" for a board
-        // that never reached disk.
+        // A board over the 50 MB cap is refused for its size,
+        // not for an outside edit: say so, and do not open
+        // the conflict dialog — "keep mine" would retry the
+        // same save, be refused again, and loop until the
+        // board shrinks.
+        if (ok === "too-large") {
+          onSaveFailed("board too large to save (over 50 MB)");
+          return;
+        }
+        // A refused save — an external writer changed the file —
+        // is a failure too: without this the title bar says
+        // "Saved" for a board that never reached disk.
         if (ok === false) {
           onSaveFailed("save was refused");
           // The disk board wins: reload it, with the refused

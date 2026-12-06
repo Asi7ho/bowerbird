@@ -979,13 +979,16 @@ function registerIpc(): void {
   // live-follow guard. Returns false when an external
   // writer changed the file since the app last read or
   // wrote it — the caller's board is stale and must reload
-  // instead of overwriting. The write goes to the board
-  // the save was taken from (dir), not to whichever board
-  // is current when the write lands: a save dispatched
-  // before a board switch must not land in the new board's
-  // file. Shared by the async save and the synchronous
-  // unload flush.
-  function saveBoardJson(json: string, dir?: unknown): boolean {
+  // instead of overwriting. Returns "too-large" when the
+  // board itself is over the 50 MB cap: that is not an
+  // outside edit, and the renderer must say so instead of
+  // opening the conflict dialog for it. The write goes to
+  // the board the save was taken from (dir), not to
+  // whichever board is current when the write lands: a save
+  // dispatched before a board switch must not land in the
+  // new board's file. Shared by the async save and the
+  // synchronous unload flush.
+  function saveBoardJson(json: string, dir?: unknown): boolean | "too-large" {
     // Every other write path is capped (embed-file-bytes is
     // 50 MB); a 2,000-card board is ~300 KB, so the same cap
     // here leaves absurd saves no room to block the main
@@ -993,7 +996,7 @@ function registerIpc(): void {
     // like the load cap: json.length counts UTF-16 code units,
     // so a board of astral-plane characters could pass a
     // length check and still be over the cap on disk.
-    if (Buffer.byteLength(json, "utf8") > MAX_BOARD_JSON_BYTES) return false;
+    if (Buffer.byteLength(json, "utf8") > MAX_BOARD_JSON_BYTES) return "too-large";
     const targetDir = resolveSaveDir(dir);
     // A board refused at load for being over the cap: the
     // renderer holds a welcome board in memory, and saving
@@ -1094,7 +1097,9 @@ function registerIpc(): void {
   // quitting would be lost. Only the unload flush uses
   // this; ordinary saves stay async.
   ipcMain.on("bowerbird:save-board-sync", (event, json: string, dir?: unknown) => {
-    event.returnValue = saveBoardJson(json, dir);
+    // The sync flush only needs landed / not landed: a
+    // "too-large" board did not land, same as a refusal.
+    event.returnValue = saveBoardJson(json, dir) === true;
   });
 
   // Delete/reset: remove everything saved in the whiteboard — the

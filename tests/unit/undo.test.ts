@@ -42,6 +42,7 @@ describe("createUndoStore", () => {
     requestRender: () => void;
     refreshSettings: () => void;
     toast: (msg: string) => void;
+    onSaveRefused: () => void;
   };
   let store: import("../../src/backend/undo").UndoStore;
 
@@ -71,6 +72,7 @@ describe("createUndoStore", () => {
       requestRender: vi.fn(),
       refreshSettings: vi.fn(),
       toast: vi.fn(),
+      onSaveRefused: vi.fn(),
     };
     const mod = await import("../../src/backend/undo");
     store = mod.createUndoStore(ctx);
@@ -233,6 +235,20 @@ describe("createUndoStore", () => {
     saveBoard.mockResolvedValueOnce(false);
     store.save();
     await new Promise((r) => setTimeout(r, 0));
+    expect(store.hasUnsavedChanges()).toBe(true);
+  });
+
+  it("a too-large save says so and does not open the conflict dialog", async () => {
+    store.resetUndo();
+    board.items.push(textItem(1, "hello"));
+    board.next_id = 2;
+    saveBoard.mockResolvedValueOnce("too-large");
+    store.save();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ctx.toast).toHaveBeenCalledWith("Save failed: board too large to save (over 50 MB)");
+    // Not an outside edit: the conflict dialog stays shut,
+    // so "keep mine" cannot retry the same save in a loop.
+    expect(ctx.onSaveRefused).not.toHaveBeenCalled();
     expect(store.hasUnsavedChanges()).toBe(true);
   });
 
