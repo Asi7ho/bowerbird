@@ -275,9 +275,14 @@ async function handleExternalBoardChange(reason: "external" | "refused"): Promis
       // lands in the board the journal preserves.
       boardCommitEditing();
       try { api.recoveryWriteSync(JSON.stringify(C.board)); } catch { /* the reload still proceeds */ }
+      await reloadFromDisk(reason);
+      // Unblock only once the reload has settled: unblocking
+      // first would let a save land over the disk board the
+      // reload is about to replace. reloadFromDisk never
+      // throws to its caller (it catches internally), so
+      // these lines always run.
       externalChangeOpen = false;
       C.undoStore.setSaveBlocked(false);
-      await reloadFromDisk(reason);
     },
     onKeepMine: async () => {
       await api.resolveExternalChange();
