@@ -688,6 +688,24 @@ const pluginDirs = new Map<string, string>(); // id -> folder, refreshed by list
 let pluginGateToken: string | null = null;
 let pluginGateClaimedBy: WebContents | null = null;
 
+// Ids the app's own first-party plugins hold (src/main.ts,
+// initPlugins). listPlugins only sees plugin folders, so a
+// first-party id is invisible to the clash check below —
+// without this, installing over one would shadow it on the
+// next launch, and the routing gate relies on the palette id
+// belonging only to the palette. Keep this in step with the
+// first-party list in src/main.ts.
+const FIRST_PARTY_PLUGIN_IDS = new Set([
+  "core-board",
+  "core-draw",
+  "command-palette",
+  "core-settings",
+  "core-cards",
+  "core-toolbar",
+  "core-titlebar",
+  "core-search",
+]);
+
 function listPlugins(): Array<Record<string, unknown>> {
   const enabled = loadPluginEnabled();
   const seen = new Set<string>();
@@ -1693,6 +1711,11 @@ function registerIpc(): void {
     if (typeof name !== "string" || !name.trim() || typeof mainCode !== "string" || !mainCode.trim()) throw new Error("plugin name and code are required");
     if (mainCode.length > 200000 || (typeof styleCode === "string" && styleCode.length > 200000)) throw new Error("plugin code is too large");
     if (!Array.isArray(permissions) || permissions.some((p: unknown) => typeof p !== "string")) throw new Error("plugin permissions must be strings");
+    // A first-party id is not in listPlugins, so it needs its
+    // own check: installing over the palette (or Settings, or
+    // the board) would shadow the built-in plugin, and the
+    // routing gate trusts the palette id.
+    if (FIRST_PARTY_PLUGIN_IDS.has(id)) throw new Error(`a plugin called ${id} is built in and cannot be installed over`);
     const base = process.env.XDG_DATA_HOME
       ? process.env.XDG_DATA_HOME
       : path.join(process.env.HOME || ".", ".local", "share");
