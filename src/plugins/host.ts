@@ -37,6 +37,16 @@ export { getCardDecorations } from "./host-state";
 
 let host: PluginHost | null = null;
 let bridge: PluginBridge | null = null;
+// The host gate token (see electron/main.ts): claimed once in
+// initPlugins, before any plugin activates, and held in module
+// scope, where plugin code cannot reach it. Every enabled-map
+// write carries it; main refuses a call without it, so a plugin
+// calling the bridge directly cannot enable or disable anything.
+// The bridge function itself is captured here too: a plugin that
+// replaces window.bowerbird's method after startup must not
+// intercept the host's calls and read the token off them.
+let pluginGateToken: string | null = null;
+let setPluginEnabledBridge: ((pluginId: string, enabled: boolean, token: string | null) => Promise<boolean>) | null = null;
 let toolButtonsSynced = false;
 let pluginsReady = false;
 // In-flight toggles, one chain per plugin: a second toggle
@@ -1511,6 +1521,16 @@ export async function initPlugins(
 ): Promise<void> {
   host = h;
   bridge = b;
+  // Claim the gate token before any plugin code runs: the first
+  // claim in this page wins, and plugin activation starts below.
+  // A claim that fails leaves the token empty, and toggles refuse
+  // rather than writing without it — the app still starts.
+  try {
+    pluginGateToken = (await b.claimPluginGateToken?.()) ?? null;
+  } catch {
+    pluginGateToken = null;
+  }
+  setPluginEnabledBridge = b.setPluginEnabled.bind(b);
   // The panel dock reads the host, bridge and pluginsReady
   // through getter closures over these lets (host-panels).
   bindPanelDeps({
@@ -1636,7 +1656,12 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<vo
 }
 
 async function togglePluginEnabled(lp: LoadedPlugin, enabled: boolean): Promise<void> {
-  await bridge!.setPluginEnabled(lp.manifest.id, enabled);
+  // No token, no toggle: the host could not claim the gate, so
+  // main would refuse the write anyway. Fail here, with the
+  // reason, instead of persisting nothing and leaving the map
+  // and the plugin disagreeing.
+  if (!pluginGateToken || !setPluginEnabledBridge) throw new Error("plugin toggles are unavailable: the host gate token was not claimed");
+  await setPluginEnabledBridge(lp.manifest.id, enabled, pluginGateToken);
   lp.manifest.enabled = enabled;
   if (enabled && !lp.active) {
     // A previously failed plugin gets one retry on re-enable; a

@@ -12,7 +12,8 @@
 // boards load as-is (an old embed:true flag is simply ignored).
 
 import { app, BaseWindow, BrowserWindow, WebContentsView, dialog, ipcMain, shell, protocol, screen } from "electron";
-import type { Rectangle } from "electron";
+import type { Rectangle, WebContents } from "electron";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createBackups } from "./backups";
@@ -678,6 +679,14 @@ function createWindow(): void {
 // A plugin is a subfolder with a manifest.json. Invalid manifests
 // are skipped, never fatal: one bad plugin must not break the list.
 const pluginDirs = new Map<string, string>(); // id -> folder, refreshed by listPlugins
+
+// The host gate token for bowerbird:set-plugin-enabled (see
+// the handler below): a random value main hands to the board
+// view's host once per page, which the host passes back on
+// every enabled-map write. A plugin calling the bridge
+// directly has no token, so main refuses it.
+let pluginGateToken: string | null = null;
+let pluginGateClaimedBy: WebContents | null = null;
 
 function listPlugins(): Array<Record<string, unknown>> {
   const enabled = loadPluginEnabled();
@@ -1637,7 +1646,30 @@ function registerIpc(): void {
     return fs.readFileSync(realResolved, "utf8");
   });
   ipcMain.handle("bowerbird:get-plugin-enabled", () => loadPluginEnabled());
-  ipcMain.handle("bowerbird:set-plugin-enabled", (_event, pluginId: string, enabled: boolean) => {
+  // Hand the host its gate token. Only the board view — the
+  // renderer the host runs in — may claim it: the peek window
+  // shares the preload but never runs the host. The same sender
+  // may claim again after a reload (same WebContents); any
+  // other sender gets null. The preload lets only the first
+  // claim in a page through, and the host claims before any
+  // plugin activates, so a plugin claiming later gets nothing
+  // either way.
+  ipcMain.handle("bowerbird:claim-plugin-gate-token", (event) => {
+    if (event.sender !== boardView?.webContents) return null;
+    if (pluginGateClaimedBy && pluginGateClaimedBy !== event.sender) return null;
+    if (!pluginGateToken) {
+      pluginGateToken = crypto.randomBytes(32).toString("hex");
+      pluginGateClaimedBy = event.sender;
+    }
+    return pluginGateToken;
+  });
+  ipcMain.handle("bowerbird:set-plugin-enabled", (_event, pluginId: string, enabled: boolean, token: unknown) => {
+    // The token lives in the host, never on window: only the
+    // host — after its own plugins:install check — can change
+    // the enabled map. Settings toggles go through the host,
+    // so they stay frictionless; a plugin calling the bridge
+    // directly has no token and is refused here.
+    if (typeof token !== "string" || token !== pluginGateToken) throw new Error("plugin enable/disable requires the host gate token");
     const map = loadPluginEnabled();
     map[pluginId] = enabled === true;
     savePluginEnabled(map);

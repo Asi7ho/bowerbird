@@ -97,7 +97,11 @@ interface BowerbirdAPI {
   listPlugins(): Promise<PluginManifest[]>;
   readPluginFile(pluginId: string, relativePath: string): Promise<string>;
   getPluginEnabled(): Promise<Record<string, boolean>>;
-  setPluginEnabled(pluginId: string, enabled: boolean): Promise<boolean>;
+  // The host gate token for setPluginEnabled: claimed once by
+  // the host at startup, never by plugins. Main refuses an
+  // enabled-map write without it.
+  claimPluginGateToken(): Promise<string | null>;
+  setPluginEnabled(pluginId: string, enabled: boolean, token?: string | null): Promise<boolean>;
   installPlugin(plugin: { id: string; name: string; description: string; permissions: string[]; mainCode: string; styleCode: string }): Promise<PluginManifest>;
   pluginStorageGet(pluginId: string, key: string): Promise<unknown>;
   pluginStorageSet(pluginId: string, key: string, value: unknown): Promise<void>;
