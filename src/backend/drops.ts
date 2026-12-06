@@ -605,6 +605,12 @@ export function createDrops(ctx: DropsContext): Drops {
         if (!(await addImportedItem(board, item, group))) return;
       }
     }
+    // The add loop awaited: the board may have switched
+    // under it, and the PSD/AI branch above re-checks for
+    // the same reason. Without this, clearSelection would
+    // deselect the new board's cards (ids can collide) and
+    // the save below would stamp the new board's group.
+    if (!sameBoard() || findSourceGroup(ctx.getBoard(), path) !== group) { ctx.toast("Board switched — import stopped"); return; }
     ctx.clearSelection(ids);
     // The cards are rebuilt from the new bytes: record the
     // stat they came from, so the next change is detected

@@ -26,10 +26,19 @@ function shapeItem(id: number, group: number | null) {
 describe("refreshSource concurrency", () => {
   let board: Board;
   let drops: import("../../src/backend/drops").Drops;
+  // Hook run on every id allocation, so a test can change
+  // the board mid-refresh — the way a user editing while a
+  // re-import is in flight does.
+  let onAlloc: (() => void) | null = null;
+  let clearSelectionCalls = 0;
+  let saveCalls = 0;
 
   beforeEach(async () => {
     vi.resetModules();
     let nextId = 100;
+    onAlloc = null;
+    clearSelectionCalls = 0;
+    saveCalls = 0;
     board = {
       items: [shapeItem(1, 1), shapeItem(2, 1)],
       camera: { x: 0, y: 0, zoom: 1 },
@@ -59,15 +68,15 @@ describe("refreshSource concurrency", () => {
     const { createDrops } = await import("../../src/backend/drops");
     drops = createDrops({
       getBoard: () => board,
-      allocId: () => nextId++,
+      allocId: () => { onAlloc?.(); return nextId++; },
       allocGroup: () => 99,
-      save: () => {},
+      save: () => { saveCalls++; },
       saveWithoutUndo: () => {},
       requestRender: () => {},
       toWorld: (s) => s,
       toast: () => {},
       syncWatchedSources: () => {},
-      clearSelection: () => {},
+      clearSelection: () => { clearSelectionCalls++; },
       probePdfSize: async () => null,
     });
   });
@@ -88,5 +97,21 @@ describe("refreshSource concurrency", () => {
     // The second run's stat is the one recorded: the file's
     // newest state is what the next change is detected against.
     expect(board.groups?.[1]?.source?.mtimeMs).toBe(3000);
+  });
+
+  it("a group that changes mid-refresh stops before clearing selection and saving", async () => {
+    // The source link is dropped while the rebuilt cards are
+    // being added: the board object is the same, so the
+    // per-item check passes, but the group the refresh was
+    // rebuilding is gone — the post-loop guard must stop
+    // before the selection is cleared and the stat stamped.
+    onAlloc = () => {
+      onAlloc = null;
+      delete board.groups?.[1]?.source;
+    };
+    await drops.refreshSource(PATH, { exists: true, size: 200, mtimeMs: 2000 });
+    expect(clearSelectionCalls).toBe(0);
+    expect(saveCalls).toBe(0);
+    expect(board.groups?.[1]?.source).toBeUndefined();
   });
 });
