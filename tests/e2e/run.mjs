@@ -440,6 +440,42 @@ async function dismissRecoveryDialog(page) {
   await page.locator("#recovery-backdrop").waitFor({ state: "detached", timeout: READY_TIMEOUT_MS });
 }
 
+// Enable or disable a plugin the way a user does, through
+// Settings → Plugins. The host carries the gate token, so the
+// toggle needs no prompt — and a plugin calling the bridge
+// directly cannot do this at all. A disable with the plugin's
+// cards on the board arms a "Disable anyway" confirm first;
+// the loop clicks through it. Already in the wanted state is
+// a no-op: the toggle is never clicked twice, so a slow
+// re-render cannot flip it back.
+async function setPluginViaSettings(page, id, enabled) {
+  await page.keyboard.press("Control+,");
+  await page.locator("#settings-tab-plugins").waitFor({ state: "visible", timeout: READY_TIMEOUT_MS });
+  await page.locator("#settings-tab-plugins").click();
+  const btn = page.locator(`button[data-plugin-toggle="${id}"]`);
+  await btn.waitFor({ state: "visible", timeout: READY_TIMEOUT_MS });
+  const target = enabled ? "Disable" : "Enable";
+  const label = async () => ((await btn.textContent()) ?? "").trim();
+  if ((await label()) !== target) {
+    await btn.click();
+    await waitFor(`plugin ${id} toggle or confirm`, async () => {
+      const l = await label();
+      return l === target || l === "Disable anyway" ? l : null;
+    });
+    if ((await label()) === "Disable anyway") {
+      await btn.click();
+    }
+    await waitFor(`plugin ${id} ${enabled ? "enabled" : "disabled"}`, async () =>
+      (await label()) === target ? true : null,
+    );
+  }
+  await page.locator("#settings-close").click();
+  await waitFor("settings closed", async () => {
+    const cls = await page.locator("#settings-backdrop").getAttribute("class");
+    return cls !== null && !cls.includes("open") ? true : null;
+  });
+}
+
 async function main() {
   if (!process.env.DISPLAY && process.platform === "linux") {
     fail("no display: run under xvfb-run -a (see tests/README.md)");
@@ -648,7 +684,7 @@ async function main() {
     });
 
     await check("a user plugin loads, activates and renders its card", async () => {
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("ci-test-plugin", true)), true);
+      await setPluginViaSettings(page, "ci-test-plugin", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       await page.locator("text=CI plugin card").first().waitFor({ timeout: READY_TIMEOUT_MS });
@@ -709,8 +745,22 @@ async function main() {
       await page.locator("text=CI plugin card").first().waitFor({ timeout: READY_TIMEOUT_MS });
     });
 
+    await check("a plugin calling the bridge directly cannot toggle plugins", async () => {
+      // The gate token lives in the host, never on window: a
+      // direct bridge call has no token, so main refuses it.
+      // Settings toggles go through the host and still work.
+      const err = await page.evaluate(() =>
+        window.bowerbird.setPluginEnabled("perm-test-plugin", true).then(
+          () => null,
+          (e) => String(e),
+        ),
+      );
+      assert.ok(err && err.includes("host gate token"), `expected a gate refusal, got ${err}`);
+    });
+
     await check("a plugin without board:write cannot write the board", async () => {
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("perm-test-plugin", true)), true);
+      // Toggle through Settings → Plugins, the way a user does.
+      await setPluginViaSettings(page, "perm-test-plugin", true);
       // Enabling a plugin only takes effect on reload, like
       // the ci-test-plugin check above.
       await page.reload();
@@ -724,9 +774,9 @@ async function main() {
         `expected a permission throw, got ${result.threw}`,
       );
       assert.equal(textCards().some((it) => it.kind.Text.text === "must not land"), false);
-      // The plugin stays enabled but harmless; its failed write
-      // must not have left the board dirty.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("perm-test-plugin", false)), false);
+      // Leave it off, so its failed write cannot dirty a later
+      // check's board.
+      await setPluginViaSettings(page, "perm-test-plugin", false);
     });
 
     await check("setting the AI key stores it encrypted, never in plain text", async () => {
@@ -1064,7 +1114,7 @@ async function main() {
       // The API test plugin is off by default and only this
       // check enables it, so its card cannot disturb the
       // earlier checks.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("api-test-plugin", true)), true);
+      await setPluginViaSettings(page, "api-test-plugin", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       const result = await waitFor("API test result on the page", () => page.evaluate(() => window.__apiTest ?? null));
@@ -1116,7 +1166,7 @@ async function main() {
       // and re-activates on this reload, so its handlers are
       // registered and its counters are reset to one own
       // trigger each.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("isolation-test-plugin", true)), true);
+      await setPluginViaSettings(page, "isolation-test-plugin", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       const iso = await waitFor("isolation test result on the page", () => page.evaluate(() => window.__isolationTest ?? null));
@@ -1302,7 +1352,7 @@ async function main() {
       // The drag-test plugin is off by default and only this
       // check enables it, so its tool button cannot disturb
       // the earlier checks.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("drag-test-plugin", true)), true);
+      await setPluginViaSettings(page, "drag-test-plugin", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       await waitFor("drag test plugin active", () => page.evaluate(() => window.__dragTool ?? null));
@@ -1396,7 +1446,7 @@ async function main() {
           }
         };
       }, SPEECH_B64);
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("voice-notes", true)), true);
+      await setPluginViaSettings(page, "voice-notes", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       // Let the board finish its first render after the
@@ -1805,14 +1855,13 @@ async function main() {
       const audio = board.items.find((it) => "Audio" in it.kind && it.pos.x === 400 && it.pos.y === 320);
       assert.ok(audio, "grid audio card on the board");
       const id = audio.id;
-      // The bridge's setPluginEnabled only persists the
-      // enabled flag — the plugin activates on the reload
-      // after it. The reload is safe here: the api-test
-      // plugin keeps one card, so no card stacks over the
-      // video card the next check plays.
+      // The toggle persists the enabled flag; the check reloads
+      // so the plugin's tab is there. The reload is safe here:
+      // the api-test plugin keeps one card, so no card stacks
+      // over the video card the next check plays.
       let enabled = false;
       try {
-        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("visual-library", true)), true);
+        await setPluginViaSettings(page, "visual-library", true);
         enabled = true;
         await page.reload();
         await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
@@ -1840,7 +1889,7 @@ async function main() {
         // failed: the plugin off, so later checks are not
         // poisoned by an open library panel.
         if (enabled) {
-          await page.evaluate(() => window.bowerbird.setPluginEnabled("visual-library", false)).catch(() => undefined);
+          await setPluginViaSettings(page, "visual-library", false).catch(() => undefined);
           await page.reload().catch(() => undefined);
           await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS }).catch(() => undefined);
           await dismissRecoveryDialog(page).catch(() => undefined);
@@ -1868,7 +1917,7 @@ async function main() {
       fs.renameSync(tmp, boardPath);
       let enabled = false;
       try {
-        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("presentation", true)), true);
+        await setPluginViaSettings(page, "presentation", true);
         enabled = true;
         await page.reload();
         await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
@@ -1899,7 +1948,7 @@ async function main() {
           fs.renameSync(tmp, boardPath);
         } catch { /* the frame was never written */ }
         if (enabled) {
-          await page.evaluate(() => window.bowerbird.setPluginEnabled("presentation", false)).catch(() => undefined);
+          await setPluginViaSettings(page, "presentation", false).catch(() => undefined);
           await page.reload().catch(() => undefined);
           await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS }).catch(() => undefined);
           await dismissRecoveryDialog(page).catch(() => undefined);
@@ -3886,7 +3935,7 @@ async function main() {
 
     await check("Color Management creates a palette and it survives a reload", async () => {
       // Bundled, opt-in: enable it, then reload so it activates.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("colours", true)), true);
+      await setPluginViaSettings(page, "colours", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       // First run seeds one palette from the pen colour.
@@ -4066,15 +4115,14 @@ async function main() {
       });
       assert.equal(swatch.kind.Swatch.hex, pickedRed);
       // Disable the plugin: the panel goes away, the board
-      // keeps its colours. setPluginEnabled returns the new
-      // state, so disabling returns false.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("colours", false)), false);
+      // keeps its colours.
+      await setPluginViaSettings(page, "colours", false);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       assert.equal(await page.locator('.plugin-tab[aria-label="Color Management"]').count(), 0);
       assert.ok(readBoard().items.some((it) => it.id === swatch.id));
       // Re-enable: the palettes are still there.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("colours", true)), true);
+      await setPluginViaSettings(page, "colours", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       await page.locator('.plugin-tab[aria-label="Color Management"]').click();
@@ -4601,7 +4649,7 @@ async function main() {
 
     await check("a version restores from the Boards panel history", async () => {
       // Enable the Boards plugin (bundled, opt-in) and open its panel.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("boards", true)), true);
+      await setPluginViaSettings(page, "boards", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       await page.locator('.plugin-tab[aria-label="Boards"]').click();
