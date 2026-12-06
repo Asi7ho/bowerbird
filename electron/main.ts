@@ -24,7 +24,7 @@ import { fetchPublic, isPrivateHost, linkHref, metaContent, readCappedText, reso
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
-import { MAX_PLUGIN_STORAGE_VALUE_BYTES, loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, ownValue, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, setOwnValue, writeSecureValue } from "./plugin-storage";
+import { MAX_PLUGIN_STORAGE_VALUE_BYTES, deleteSecureValue, loadPluginEnabled, loadPluginStorage, migrateSecureStore, ownValue, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, secureStorageAvailable, secureStoragePath, setOwnValue, writeSecureValue } from "./plugin-storage";
 // The plugin TypeScript transpiler, bundled into electron-dist at
 // build time (scripts/bundle-sucrase.mjs). The packaged app ships
 // no node_modules, so the transpiler is a file inside electron-dist.
@@ -1878,14 +1878,9 @@ function registerIpc(): void {
     if (pluginId === "ai" && key === "apiKey") throw new Error("the AI key is set through ai-set-key");
     return writeSecureValue(pluginId, key, value);
   });
-  ipcMain.handle("bowerbird:secure-storage-delete", (_event, pluginId: string, key: string) => {
+  ipcMain.handle("bowerbird:secure-storage-delete", async (_event, pluginId: string, key: string) => {
     if (pluginId === "ai" && key === "apiKey") throw new Error("the AI key is managed through ai-set-key");
-    const data = loadSecureStorage();
-    const per = ownValue(data, pluginId);
-    if (per && typeof per === "object") {
-      delete per[key];
-      saveSecureStorage(data);
-    }
+    await deleteSecureValue(pluginId, key);
   });
   ipcMain.handle("bowerbird:set-corner", (_event, corner: string) => {
     if (!CORNERS.includes(corner)) return cornerReveal;
