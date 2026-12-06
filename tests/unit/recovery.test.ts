@@ -10,6 +10,7 @@ import * as path from "node:path";
 import {
   clearRecovery,
   clearRecoveryIfMatches,
+  MAX_RECOVERY_BYTES,
   readRecovery,
   recoveryDiffers,
   recoveryPathFor,
@@ -53,6 +54,15 @@ describe("recovery journal", () => {
     const dir = tmpDir();
     expect(readRecovery(dir)).toBeNull();
     expect(recoveryDiffers(dir, BOARD_A)).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a journal over the 50 MB cap without reading it", () => {
+    const dir = tmpDir();
+    // Just over the cap: a file of spaces parses as nothing,
+    // but the cap must refuse it before the read, not after.
+    fs.writeFileSync(recoveryPathFor(dir), Buffer.alloc(MAX_RECOVERY_BYTES + 1, 0x20));
+    expect(readRecovery(dir)).toBeNull();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

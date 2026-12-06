@@ -70,12 +70,17 @@ export function writeRecovery(dir: string, json: string): boolean {
   }
 }
 
+// The journal is capped like the board save (50 MB): a
+// crafted journal must not be read whole into memory.
+export const MAX_RECOVERY_BYTES = 50 * 1024 * 1024;
+
 // Read the journal, or null when there is none or it is not
 // a valid board. The returned json is the canonical board
 // JSON, so it compares equal to a save of the same board.
 export function readRecovery(dir: string): RecoveryEntry | null {
   let raw: string;
   try {
+    if (fs.statSync(recoveryPathFor(dir)).size > MAX_RECOVERY_BYTES) return null;
     raw = fs.readFileSync(recoveryPathFor(dir), "utf8");
   } catch {
     return null;

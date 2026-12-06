@@ -245,6 +245,18 @@ function setLastSaved(dir: string, json: string | null): void {
   if (json === null) lastSavedByDir.delete(key);
   else lastSavedByDir.set(key, json);
 }
+// A board file the app wrote is ~300 KB for 2,000 cards and
+// saves are capped at 50 MB (saveBoardJson counts UTF-16 code
+// units; the load cap below counts bytes, so a board that
+// saves is always loadable). Refuse to read a larger one
+// rather than letting a crafted board.json OOM the main
+// process or the renderer on load.
+const MAX_BOARD_JSON_BYTES = 50 * 1024 * 1024;
+// Boards refused at load for being over the cap: the
+// renderer falls back to a welcome board in memory, and a
+// later save must not overwrite the oversized file with it.
+// Cleared when the board loads cleanly again.
+const oversizedBoards = new Set<string>();
 let boardWatchTimer: NodeJS.Timeout | null = null;
 // Board folders with a recovery offer outstanding: the journal
 // holds edits board.json does not, and the user has not chosen
@@ -269,10 +281,16 @@ function startBoardWatcher(): void {
         boardWatchTimer = null;
         let json: string;
         try {
+          // Capped like the load: a board over the cap is
+          // never the app's own save, but reading it whole
+          // to compare would let a crafted file OOM the
+          // main process. Skip it; the load refuses it too.
+          if (fs.statSync(boardPath()).size > MAX_BOARD_JSON_BYTES) return;
           json = fs.readFileSync(boardPath(), "utf8");
         } catch { return; }
         if (json === lastSavedFor(boardDir())) return; // the app's own save
         setLastSaved(boardDir(), json);
+        oversizedBoards.delete(path.resolve(boardDir()));
         boardView?.webContents.send("bowerbird:board-changed-external");
       }, 300);
     });
@@ -524,8 +542,15 @@ function switchBoard(name: unknown): { json: string; board_path: string; board_d
   const file = boardPath();
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
+  // Capped like the load: refuse an oversized board rather
+  // than reading it whole, and never write a fresh board
+  // over it — the throw leaves the current board in place.
+  if (fs.existsSync(file) && fs.statSync(file).size > MAX_BOARD_JSON_BYTES) {
+    throw new Error("board file too large to open (over 50 MB)");
+  }
   let json: string | null = null;
   try { json = fs.readFileSync(file, "utf8"); } catch { /* new board */ }
+  oversizedBoards.delete(path.resolve(dir));
   if (json === null) {
     json = emptyBoardJson();
     fs.writeFileSync(file, json);
@@ -830,12 +855,25 @@ function registerIpc(): void {
     // truncated files, so this never overwrites a user's
     // own files.
     const showcase = installShowcaseAssets(dir);
+    // Capped like the save: refuse a board over 50 MB
+    // rather than reading it whole into the renderer. The
+    // throw reaches the renderer as a load error (it falls
+    // back to a welcome board in memory), and the board is
+    // marked oversized so the guard below refuses a save of
+    // that fallback over the real file.
+    let overCap = false;
+    try { overCap = fs.statSync(file).size > MAX_BOARD_JSON_BYTES; } catch { overCap = false; }
+    if (overCap) {
+      oversizedBoards.add(path.resolve(dir));
+      throw new Error("board file too large to open (over 50 MB)");
+    }
     let json: string | null = null;
     try {
       json = fs.readFileSync(file, "utf8");
     } catch {
       json = null;
     }
+    oversizedBoards.delete(path.resolve(dir));
     // One-time migration: the welcome video was Theora (.ogv),
     // which Chromium cannot play inline, and is now H.264 (.mp4).
     // An existing board pointing at the old file gets the new
@@ -922,6 +960,10 @@ function registerIpc(): void {
     // process or fill the disk in one call.
     if (json.length > 50000000) return false;
     const targetDir = resolveSaveDir(dir);
+    // A board refused at load for being over the cap: the
+    // renderer holds a welcome board in memory, and saving
+    // it must not overwrite the oversized file.
+    if (oversizedBoards.has(path.resolve(targetDir))) return false;
     const file = path.join(targetDir, "board.json");
     // Live-follow guard: if the file on disk changed since the
     // app last read or wrote it, an external writer (the CLI
@@ -1313,6 +1355,9 @@ function registerIpc(): void {
     try {
       const file = path.join(boardDir(), "context-index.json");
       if (!fs.existsSync(file)) return {};
+      // Capped like the write (MAX_CONTEXT_INDEX_BYTES):
+      // an unbounded index must not be parsed into memory.
+      if (fs.statSync(file).size > MAX_CONTEXT_INDEX_BYTES) return {};
       return JSON.parse(fs.readFileSync(file, "utf8"));
     } catch { return {}; }
   });
