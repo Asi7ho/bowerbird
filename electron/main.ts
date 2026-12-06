@@ -1291,6 +1291,9 @@ function registerIpc(): void {
 
   ipcMain.handle("bowerbird:read-text-file", (_event, filePath: string) => {
     if (!isBoardLocal(filePath)) throw new Error("not a board-local file");
+    // Capped like read-file-base64 below it: a text read
+    // hands the whole file to the renderer as a string.
+    if (fs.statSync(filePath).size > 50 * 1024 * 1024) throw new Error("file too large to read as text");
     return fs.readFileSync(filePath, "utf8");
   });
   // Data-URL fallback for media: if the app-file scheme
