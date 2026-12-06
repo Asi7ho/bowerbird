@@ -1644,12 +1644,17 @@ function registerIpc(): void {
     return map[pluginId];
   });
   // Install a plugin, from any plugin with the
-  // plugins:install permission.
-  // Writes only to the user plugins folder, never to the
-  // bundled folder, and never overwrites an existing plugin:
-  // a clash is an error the caller shows, not a silent
-  // replacement.
-  ipcMain.handle("bowerbird:install-plugin", (_event, plugin: Record<string, unknown>) => {
+  // plugins:install permission. Writes only to the user
+  // plugins folder, never to the bundled folder, and never
+  // overwrites an existing plugin: a clash is an error the
+  // caller shows, not a silent replacement. Installing runs
+  // code, so the user confirms in a native dialog here, in
+  // the main process, after every check passes and before
+  // anything is written: a plugin calling the bridge
+  // directly cannot install silently — the person at the
+  // keyboard sees the name, id and permissions and can
+  // refuse, and refusing installs nothing.
+  ipcMain.handle("bowerbird:install-plugin", async (_event, plugin: Record<string, unknown>) => {
     if (!plugin || typeof plugin !== "object") throw new Error("bad plugin");
     const { id, name, description, permissions, mainCode, styleCode } = plugin;
     if (typeof id !== "string" || !/^[a-z0-9-]+$/.test(id)) throw new Error("plugin id must be lowercase letters, digits and hyphens");
@@ -1669,6 +1674,23 @@ function registerIpc(): void {
     // routing gate relies on the palette id belonging only
     // to the bundled palette.
     if (listPlugins().some((p) => p.id === id)) throw new Error(`a plugin called ${id} is already installed`);
+    // Confirm first: the checks above run before the dialog,
+    // so a bad or colliding install is still a plain error
+    // with no popup, and a refused install writes nothing.
+    const { response } = await dialog.showMessageBox({
+      type: "question",
+      buttons: ["Install", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Install plugin?",
+      message: `Install plugin "${name.trim()}" (${id})?`,
+      detail:
+        `A plugin runs code in Bowerbird. Only install plugins you trust.` +
+        (permissions.length > 0
+          ? `\n\nRequests permissions: ${permissions.join(", ")}.`
+          : `\n\nRequests no permissions.`),
+    });
+    if (response !== 0) throw new Error("plugin install cancelled");
     const styles = typeof styleCode === "string" && styleCode.trim() ? ["style.css"] : [];
     const manifest = {
       apiVersion: "2",
