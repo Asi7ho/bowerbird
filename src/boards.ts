@@ -377,7 +377,24 @@ export async function loadBoardFromJson(ctx: BootContext, json: string, dir: str
 export async function switchToBoard(ctx: BootContext, name: string, preserveUndo = false): Promise<boolean> {
   try {
     boardCommitEditing();
-    await api.saveBoard(JSON.stringify(ctx.board), ctx.boardDir);
+    // The flush save is checked, not fire-and-forget: a
+    // refused save means the outgoing board changed on
+    // disk (or is over the cap), and the dialog is open or
+    // about to be. Switching anyway would load the new
+    // board over the outgoing board's unsaved edits — the
+    // direct save bypasses setSaveBlocked, so the refusal
+    // is the only thing standing between the switch and
+    // losing them. Stay, and let the next save open the
+    // dialog; the edits are still in memory.
+    const saved = await api.saveBoard(JSON.stringify(ctx.board), ctx.boardDir);
+    if (saved === "too-large") {
+      ctx.toast("Could not switch boards: the board is too large to save (over 50 MB)");
+      return false;
+    }
+    if (!saved) {
+      ctx.toast("Could not switch boards: the board changed on disk — resolve the conflict first");
+      return false;
+    }
     ctx.search.flushContextIndex();
     const loaded = await api.switchBoard(name);
     await loadBoardFromJson(ctx, loaded.json, loaded.board_dir, preserveUndo);
