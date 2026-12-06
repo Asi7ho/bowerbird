@@ -257,6 +257,15 @@ const MAX_BOARD_JSON_BYTES = 50 * 1024 * 1024;
 // later save must not overwrite the oversized file with it.
 // Cleared when the board loads cleanly again.
 const oversizedBoards = new Set<string>();
+// An external-change offer outstanding: the watcher saw the
+// board change on disk, or a save was refused by the guard.
+// resolve-external-change re-baselines the guard, so it must
+// only run while an offer is outstanding — any plugin can
+// call the bridge, and a bare call would silently drop the
+// outside edit from the live board (it is backed up first,
+// so it stays recoverable, but the live board loses it).
+// Cleared on resolve, on reload, and on board switch.
+let externalChangeOffered = false;
 let boardWatchTimer: NodeJS.Timeout | null = null;
 // Board folders with a recovery offer outstanding: the journal
 // holds edits board.json does not, and the user has not chosen
@@ -291,6 +300,7 @@ function startBoardWatcher(): void {
         if (json === lastSavedFor(boardDir())) return; // the app's own save
         setLastSaved(boardDir(), json);
         oversizedBoards.delete(path.resolve(boardDir()));
+        externalChangeOffered = true;
         boardView?.webContents.send("bowerbird:board-changed-external");
       }, 300);
     });
@@ -551,6 +561,9 @@ function switchBoard(name: unknown): { json: string; board_path: string; board_d
   let json: string | null = null;
   try { json = fs.readFileSync(file, "utf8"); } catch { /* new board */ }
   oversizedBoards.delete(path.resolve(dir));
+  // A switch settles any outstanding offer for the old
+  // board: its conflict no longer applies to the new one.
+  externalChangeOffered = false;
   if (json === null) {
     json = emptyBoardJson();
     fs.writeFileSync(file, json);
@@ -898,6 +911,9 @@ function registerIpc(): void {
     // different content on disk knows an external writer
     // changed it since.
     if (json) setLastSaved(dir, json);
+    // A reload settles any outstanding offer: the disk board
+    // is the live board now, so there is nothing to resolve.
+    externalChangeOffered = false;
     // Crash recovery: the journal holds edits board.json
     // does not — a kill, a crash, or a refused save since
     // the last save landed. No board file at all plus a
@@ -987,6 +1003,9 @@ function registerIpc(): void {
         // what re-baselines — a save dispatched between
         // the refusal and the reload landing must still
         // refuse, or it would overwrite the outside edit.
+        // The refusal is itself an offer: the renderer
+        // shows the dialog, and "keep mine" resolves it.
+        externalChangeOffered = true;
         if (boardWatchTimer) { clearTimeout(boardWatchTimer); boardWatchTimer = null; }
         return false;
       }
@@ -1014,12 +1033,17 @@ function registerIpc(): void {
   // content so the next save can land. The board file
   // itself is untouched — the next save overwrites it.
   ipcMain.handle("bowerbird:resolve-external-change", () => {
+    // Only while an offer is outstanding: a bare call would
+    // re-baseline the guard over an outside edit the user
+    // never saw, silently dropping it from the live board.
+    if (!externalChangeOffered) throw new Error("no external change to resolve");
     const dir = boardDir();
     const file = boardPath();
     try {
       const onDisk = fs.readFileSync(file, "utf8");
       try { makeBackup(dir, onDisk); } catch { /* the resolution still proceeds */ }
       setLastSaved(dir, onDisk);
+      externalChangeOffered = false;
       if (boardWatchTimer) { clearTimeout(boardWatchTimer); boardWatchTimer = null; }
       return true;
     } catch {
