@@ -100,9 +100,11 @@ export function renderSettings(api: PluginContext, container: HTMLElement): void
   container.appendChild(keyState);
 
   // A notice when the saved key was removed at startup
-  // because this computer has no secure store.
+  // because this computer has no secure store. Announced
+  // politely when it appears: it is a status, not an error.
   const keyNotice = document.createElement("p");
   keyNotice.className = "ai-key-notice";
+  keyNotice.setAttribute("aria-live", "polite");
   container.appendChild(keyNotice);
 
   // Model.
@@ -131,6 +133,7 @@ export function renderSettings(api: PluginContext, container: HTMLElement): void
     modelInput.value = typeof model === "string" && model.trim() ? model : provider.defaultModel;
     modelInput.placeholder = provider.defaultModel;
     const saved = await hasKey(api);
+    keyState.removeAttribute("role");
     keyState.textContent = saved ? "Key saved." : "No key saved yet.";
     keyNotice.textContent = (await api.ai.keyNotice()) ?? "";
     keyInput.value = "";
@@ -157,6 +160,9 @@ export function renderSettings(api: PluginContext, container: HTMLElement): void
       } catch (e) {
         // No secure store: the key was refused, not saved
         // in plain text. Say so instead of showing "Saved".
+        // The refusal is an error, so it is announced as
+        // one; the routine status in refresh() clears it.
+        keyState.setAttribute("role", "alert");
         keyState.textContent = e instanceof Error ? e.message : "The key was not saved.";
         return;
       }
