@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { editorCandidates, openBoardFile, type OpenTarget } from "../../electron/open-with";
+import { editorCandidates, OPENABLE_EXTENSIONS, openBoardFile, type OpenTarget } from "../../electron/open-with";
 
 const bundle = (id: string): OpenTarget => ({ via: "bundle", id });
 const named = (name: string): OpenTarget => ({ via: "name", name });
@@ -37,6 +37,23 @@ describe("editorCandidates", () => {
     expect(editorCandidates(".png")).toEqual([]);
     expect(editorCandidates(".pdf")).toEqual([]);
     expect(editorCandidates("")).toEqual([]);
+  });
+});
+
+describe("OPENABLE_EXTENSIONS", () => {
+  it("covers every extension the drop gate knows", () => {
+    // The drop gate in src/backend/drops.ts, plus the 3D
+    // list in src/backend/model3d.ts — the allowlist must
+    // not silently drop a type the board can already show.
+    for (const ext of [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".psd", ".ai", ".pdf", ".txt", ".md", ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".glb", ".obj", ".fbx", ".stl", ".usdz", ".dae"]) {
+      expect(OPENABLE_EXTENSIONS.has(ext)).toBe(true);
+    }
+  });
+
+  it("leaves out executables, scripts and shortcuts", () => {
+    for (const ext of [".app", ".exe", ".sh", ".command", ".bat", ".js", ".html", ".url", ".webloc", ".gltf", ""]) {
+      expect(OPENABLE_EXTENSIONS.has(ext)).toBe(false);
+    }
   });
 });
 
@@ -96,5 +113,33 @@ describe("openBoardFile", () => {
     await openBoardFile("/boards/main/sample.pdf", { platform: "darwin", runOpen, openDefault });
     expect(runOpen).not.toHaveBeenCalled();
     expect(openDefault).toHaveBeenCalledWith("/boards/main/sample.pdf");
+  });
+
+  it("refuses an executable and opens nothing", async () => {
+    const runOpen = vi.fn();
+    const openDefault = vi.fn();
+    await expect(openBoardFile("/boards/main/evil.app", { platform: "darwin", runOpen, openDefault })).rejects.toThrow(".app files can't be opened from a board");
+    expect(runOpen).not.toHaveBeenCalled();
+    expect(openDefault).not.toHaveBeenCalled();
+  });
+
+  it("refuses a script on a non-Mac platform too", async () => {
+    const runOpen = vi.fn();
+    const openDefault = vi.fn();
+    await expect(openBoardFile("/boards/main/run.sh", { platform: "linux", runOpen, openDefault })).rejects.toThrow(".sh files can't be opened from a board");
+    expect(runOpen).not.toHaveBeenCalled();
+    expect(openDefault).not.toHaveBeenCalled();
+  });
+
+  it("refuses a file with no extension", async () => {
+    const openDefault = vi.fn();
+    await expect(openBoardFile("/boards/main/noext", { platform: "linux", runOpen: vi.fn(), openDefault })).rejects.toThrow("files without an extension can't be opened from a board");
+    expect(openDefault).not.toHaveBeenCalled();
+  });
+
+  it("refuses a shortcut file, whose URL must go through the https gate", async () => {
+    const openDefault = vi.fn();
+    await expect(openBoardFile("/boards/main/link.url", { platform: "darwin", runOpen: vi.fn(), openDefault })).rejects.toThrow(".url files can't be opened from a board");
+    expect(openDefault).not.toHaveBeenCalled();
   });
 });
