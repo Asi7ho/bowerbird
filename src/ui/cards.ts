@@ -93,8 +93,12 @@ function shapeOutlineSvg(shape: string, w: number, h: number, color: string): st
 // A waveform from real peaks: one thin bar per bucket,
 // centred vertically, the played bars darker. With no
 // peaks yet (still decoding) a quiet centre line stands
-// in — never fake bars. The svg is the seek control: a
-// slider for keyboard users, a pointer target for the rest.
+// in — never fake bars. The svg is a pointer seek target
+// only, never a slider: the timeline below it is the one
+// keyboard slider per card, so a screen reader never meets
+// two identically-named Seek sliders and never reads a
+// value that only moves on re-render — the playback tick
+// moves the bars' played class, not a value on the svg.
 // The 100 bars of a waveform, as svg rects. Shared by the
 // first render and by the in-place repaint below, so the
 // two can never drift apart.
@@ -110,11 +114,13 @@ function waveRects(peaks: number[], pct: number): string {
   return rects;
 }
 function audioWaveSvg(peaks: number[] | undefined, pct: number, id: number): string {
-  const slider = `role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}"`;
+  // Hidden from assistive tech: the timeline below is the
+  // card's one Seek slider (see above).
+  const hidden = `aria-hidden="true"`;
   if (!peaks) {
-    return `<svg class="audio-wave" data-audio-wave="${id}" viewBox="0 0 100 32" preserveAspectRatio="none" ${slider}><line x1="0" y1="16" x2="100" y2="16" stroke="#dcdce0" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>`;
+    return `<svg class="audio-wave" data-audio-wave="${id}" viewBox="0 0 100 32" preserveAspectRatio="none" ${hidden}><line x1="0" y1="16" x2="100" y2="16" stroke="#dcdce0" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>`;
   }
-  return `<svg class="audio-wave" data-audio-wave="${id}" viewBox="0 0 100 32" preserveAspectRatio="none" ${slider}>${waveRects(peaks, pct)}</svg>`;
+  return `<svg class="audio-wave" data-audio-wave="${id}" viewBox="0 0 100 32" preserveAspectRatio="none" ${hidden}>${waveRects(peaks, pct)}</svg>`;
 }
 // Paint freshly decoded peaks into the waveform already on
 // the board. The svg itself stays put — only its bars are
@@ -133,7 +139,6 @@ function repaintAudioWave(api: PluginContext, id: number, path: string): void {
   const cur = state.id === id ? state.currentTime : 0;
   const pct = isFinite(dur) && dur > 0 ? Math.min(1, Math.max(0, cur / dur)) : 0;
   wave.innerHTML = waveRects(peaks, pct);
-  wave.setAttribute("aria-valuenow", String(Math.round(pct * 100)));
 }
 const AUDIO_PLAY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>`;
 const AUDIO_PAUSE_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>`;
@@ -475,7 +480,7 @@ export function activate(api: PluginContext): void {
           ${audioWaveSvg(peaks, pct, c.id)}
         </div>
         <div class="audio-controls">
-          <button type="button" class="audio-play clickable" data-action="play-audio" data-id="${c.id}" aria-label="${playing ? "Pause audio" : "Play audio"}">${playing ? AUDIO_PAUSE_SVG : AUDIO_PLAY_SVG}</button>
+          <button type="button" class="audio-play clickable" data-action="play-audio" data-id="${c.id}" aria-label="${playing ? "Pause audio" : "Play audio"}" aria-pressed="${playing}">${playing ? AUDIO_PAUSE_SVG : AUDIO_PLAY_SVG}</button>
           <div class="audio-timeline" data-audio-timeline="${c.id}" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}">
             <span class="audio-time audio-time-current">${api.media.formatAudioTime(cur)}</span>
             <div class="audio-track"><div class="audio-track-fill" style="width:${(pct * 100).toFixed(1)}%"></div></div>

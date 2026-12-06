@@ -682,7 +682,8 @@ export function attachBoardListeners(): void {
     // pointerdown seeks, and dragging across them scrubs. The
     // board's own pointerdown ignores them (see the guard
     // above), so this never drags the card. Arrow keys seek
-    // when either has focus, instead of nudging the selection.
+    // when the timeline has focus — the wave is not a slider
+    // any more, so it never takes focus (see cards.ts).
     S.cardsEl.addEventListener("pointerdown", (e: PointerEvent) => {
       const target = (e.target as HTMLElement).closest("[data-audio-wave], [data-audio-timeline]") as Element | null;
       if (!target) return;
