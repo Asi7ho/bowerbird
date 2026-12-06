@@ -66,7 +66,14 @@ export function activate(api) {
     title: "CI card",
     render: (_item, data) => '<div style="padding:12px"><div style="font-size:14px">CI plugin card</div><div style="font-size:13px">' + String((data && data.text) || "") + "</div></div>",
   });
-  api.board.addPluginCard("CI", { text: "from activate" }, { x: 100, y: 100 }, { w: 260, h: 96 });
+  // One card of each kind, however often the plugin activates:
+  // a toggle activates at once, and the reload after it
+  // activates again — a second node card would double-mount
+  // and the mount count would never read 1.
+  const isTestCard = (it) => it.kind && it.kind.Plugin && it.kind.Plugin.plugin === "ci-test-plugin";
+  if (!api.board.getItems().some((it) => isTestCard(it) && it.kind.Plugin.kind === "CI")) {
+    api.board.addPluginCard("CI", { text: "from activate" }, { x: 100, y: 100 }, { w: 260, h: 96 });
+  }
   // A DOM-node card: a canvas painting on every update, with
   // a frame-counting loop until unmount cancels it — proof a
   // removed card leaves nothing running. State on window.__ciNode.
@@ -135,7 +142,8 @@ export function activate(api) {
       };
     },
   });
-  state.cardId = api.board.addPluginCard("CINode", { text: "node card", hidden: false }, { x: 400, y: 100 }, { w: 260, h: 96 });
+  const existingNode = api.board.getItems().find((it) => isTestCard(it) && it.kind.Plugin.kind === "CINode");
+  state.cardId = existingNode ? existingNode.id : api.board.addPluginCard("CINode", { text: "node card", hidden: false }, { x: 400, y: 100 }, { w: 260, h: 96 });
   // Layer + note helpers for the locked-drop and
   // search-ghost checks: the app has no layers UI, so
   // the suite drives the plugin API directly.
