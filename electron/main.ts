@@ -272,7 +272,13 @@ function startBoardWatcher(): void {
           json = fs.readFileSync(boardPath(), "utf8");
         } catch { return; }
         if (json === lastSavedFor(boardDir())) return; // the app's own save
-        setLastSaved(boardDir(), json);
+        // No re-baseline here: the guard stays armed until
+        // the renderer reloads (loadBoard) or keeps its own
+        // copy (resolve-external-change). Re-baselining
+        // would disarm it, so a save dispatched before the
+        // reload lands could overwrite the outside edit —
+        // and a board switch while the dialog is open could
+        // do the same (see switchToBoard).
         boardView?.webContents.send("bowerbird:board-changed-external");
       }, 300);
     });
