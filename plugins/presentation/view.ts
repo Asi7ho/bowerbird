@@ -35,6 +35,7 @@ function formatAudioTime(sec: number): string {
 function setPresBtnPlaying(btn: HTMLButtonElement, playing: boolean): void {
   btn.innerHTML = playing ? AUDIO_PAUSE_SVG : AUDIO_PLAY_SVG;
   btn.setAttribute("aria-label", playing ? "Pause audio" : "Play audio");
+  btn.setAttribute("aria-pressed", String(playing));
 }
 
 // The waveform is the progress display, as on the board:

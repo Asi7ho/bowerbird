@@ -109,8 +109,20 @@ button {
 }
 
 @container (max-width: 520px) {
+  /* Visually hidden, not display:none: the label is the
+     only Saving… / Saved / Not saved indicator, so removing
+     it from the layout must not remove it from the
+     accessibility tree too (the .sr-only declarations). */
   #title-bar-left .saved-label {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 
