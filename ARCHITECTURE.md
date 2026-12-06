@@ -39,7 +39,8 @@ src/ui/               first-party UI plugins, one surface per
                       board-input.ts, board-render.ts,
                       board-state.ts, board-geometry.ts and
                       board-drag-preview.ts — with shortcuts.ts,
-                      overlay-placement.ts, text-measure.ts and
+                      overlay-placement.ts, text-measure.ts,
+                      external-change-dialog.ts and
                       recovery-dialog.ts alongside. Plus styles.css.
 plugins/              the eight bundled plugins (AI Chat, Multiple
                       Boards, Hide Button, Color
