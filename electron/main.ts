@@ -1006,6 +1006,15 @@ function registerIpc(): void {
     // was even known — the toast then said "Board updated
     // on disk" for work the user had just lost.
     try {
+      // Stat first: a board.json over the cap cannot be
+      // compared without reading it whole. Refuse the save
+      // instead, and offer the dialog like any other
+      // refusal — the resolve re-checks the cap before it
+      // reads, so keep-mine fails gracefully too.
+      if (fs.statSync(file).size > MAX_BOARD_JSON_BYTES) {
+        externalChangeOffered = true;
+        return false;
+      }
       const onDisk = fs.readFileSync(file, "utf8");
       if (lastSavedFor(targetDir) !== null && onDisk !== lastSavedFor(targetDir)) {
         // The guard stays armed: do not re-baseline here.
@@ -1050,6 +1059,9 @@ function registerIpc(): void {
     const dir = boardDir();
     const file = boardPath();
     try {
+      // Stat first, like the save guard: an oversized board
+      // must not be read whole just to re-baseline over it.
+      if (fs.statSync(file).size > MAX_BOARD_JSON_BYTES) return false;
       const onDisk = fs.readFileSync(file, "utf8");
       try { makeBackup(dir, onDisk); } catch { /* the resolution still proceeds */ }
       setLastSaved(dir, onDisk);
