@@ -95,6 +95,7 @@ describe("plugin permission enforcement", () => {
       getAppSettings: async () => ({}),
       getPluginEnabled: async () => ({}),
       listPlugins: async () => [],
+      claimPluginGateToken: async () => "test-token",
       setPluginEnabled: async () => true,
       aiChat: async () => "reply",
       pluginStorageGet: async () => "stored",
