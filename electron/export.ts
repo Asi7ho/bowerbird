@@ -577,7 +577,27 @@ export function createExport(deps: ExportDeps): {
             const s = path.join(dir, entry.name);
             const dest = `${prefix}${entry.name}`;
             if (entry.isDirectory()) addDir(s, `${dest}/`);
-            else if (entry.isFile()) zip.file(dest, fs.readFileSync(s));
+            else if (entry.isFile()) {
+              // Stat first, like the ZIP entries: a folder
+              // import must not read an absurd file whole
+              // into the in-memory ZIP. Each file draws from
+              // the same per-entry cap and import budget as
+              // the ZIP path, so a folder of huge files is
+              // refused just like a bomb ZIP.
+              let size: number;
+              try {
+                size = fs.statSync(s).size;
+              } catch {
+                continue;
+              }
+              if (size > maxEntryBytes || budget.remaining - size < 0) {
+                throw new Error(IMPORT_TOO_LARGE_MESSAGE);
+              }
+              budget.remaining -= size;
+              try {
+                zip.file(dest, fs.readFileSync(s));
+              } catch { /* a file that vanishes mid-export is skipped */ }
+            }
           }
         };
         addDir(sourcePath, "");
