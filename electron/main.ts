@@ -1711,6 +1711,23 @@ function registerIpc(): void {
     if (typeof name !== "string" || !name.trim() || typeof mainCode !== "string" || !mainCode.trim()) throw new Error("plugin name and code are required");
     if (mainCode.length > 200000 || (typeof styleCode === "string" && styleCode.length > 200000)) throw new Error("plugin code is too large");
     if (!Array.isArray(permissions) || permissions.some((p: unknown) => typeof p !== "string")) throw new Error("plugin permissions must be strings");
+    // The name and permissions come from the installing
+    // plugin, so they are attacker-controlled text in a
+    // trust dialog: a name with newlines could fake the
+    // dialog's own lines, and an unknown permission would
+    // print as if it were real. Reject anything outside
+    // the set the API enforces, and flatten both to one
+    // capped line before they reach the dialog.
+    const KNOWN_PLUGIN_PERMISSIONS = new Set([
+      "board:read", "board:write", "files:embed", "files:read",
+      "storage", "view:replace", "window", "plugins:install", "ai",
+    ]);
+    const oneLine = (s: string, max: number): string => {
+      const flat = s.replace(/\s+/g, " ").trim();
+      return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+    };
+    const unknownPermission = (permissions as string[]).find((p) => !KNOWN_PLUGIN_PERMISSIONS.has(p));
+    if (unknownPermission !== undefined) throw new Error(`unknown plugin permission: ${oneLine(unknownPermission, 64)}`);
     // A first-party id is not in listPlugins, so it needs its
     // own check: installing over the palette (or Settings, or
     // the board) would shadow the built-in plugin, and the
@@ -1738,11 +1755,11 @@ function registerIpc(): void {
       defaultId: 0,
       cancelId: 1,
       title: "Install plugin?",
-      message: `Install plugin "${name.trim()}" (${id})?`,
+      message: `Install plugin "${oneLine(name.trim(), 100)}" (${id})?`,
       detail:
         `A plugin runs code in Bowerbird. Only install plugins you trust.` +
         (permissions.length > 0
-          ? `\n\nRequests permissions: ${permissions.join(", ")}.`
+          ? `\n\nRequests permissions: ${(permissions as string[]).map((p) => oneLine(p, 64)).join(", ")}.`
           : `\n\nRequests no permissions.`),
     });
     if (response !== 0) throw new Error("plugin install cancelled");
