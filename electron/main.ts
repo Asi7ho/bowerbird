@@ -246,11 +246,11 @@ function setLastSaved(dir: string, json: string | null): void {
   else lastSavedByDir.set(key, json);
 }
 // A board file the app wrote is ~300 KB for 2,000 cards and
-// saves are capped at 50 MB (saveBoardJson counts UTF-16 code
-// units; the load cap below counts bytes, so a board that
-// saves is always loadable). Refuse to read a larger one
-// rather than letting a crafted board.json OOM the main
-// process or the renderer on load.
+// saves are capped at 50 MB, counted in bytes on both sides
+// (saveBoardJson counts bytes, the load cap below counts
+// bytes, so a board that saves is always loadable). Refuse
+// to read a larger one rather than letting a crafted
+// board.json OOM the main process or the renderer on load.
 const MAX_BOARD_JSON_BYTES = 50 * 1024 * 1024;
 // Boards refused at load for being over the cap: the
 // renderer falls back to a welcome board in memory, and a
@@ -973,8 +973,11 @@ function registerIpc(): void {
     // Every other write path is capped (embed-file-bytes is
     // 50 MB); a 2,000-card board is ~300 KB, so the same cap
     // here leaves absurd saves no room to block the main
-    // process or fill the disk in one call.
-    if (json.length > 50000000) return false;
+    // process or fill the disk in one call. Counted in bytes,
+    // like the load cap: json.length counts UTF-16 code units,
+    // so a board of astral-plane characters could pass a
+    // length check and still be over the cap on disk.
+    if (Buffer.byteLength(json, "utf8") > MAX_BOARD_JSON_BYTES) return false;
     const targetDir = resolveSaveDir(dir);
     // A board refused at load for being over the cap: the
     // renderer holds a welcome board in memory, and saving
