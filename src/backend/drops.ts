@@ -226,7 +226,7 @@ export function createDrops(ctx: DropsContext): Drops {
   // Shared by the drop flow and the live re-import, so it
   // takes the board it lands on instead of closing over
   // the drop's.
-  async function addImportedItem(board: Board, item: ImportedItem, group: number | null): Promise<boolean> {
+  async function addImportedItem(board: Board, item: ImportedItem, group: number | null, sink?: Item[]): Promise<boolean> {
     const kind = item.kind;
     // An Image card arrives with a placeholder path and the
     // bytes to store; the bytes are embedded here and the
@@ -241,7 +241,7 @@ export function createDrops(ctx: DropsContext): Drops {
     const id = ctx.allocId();
     const newItem: Item = { id, pos: item.pos, size: item.size, group, kind };
     if (item.rotation !== undefined) newItem.rotation = item.rotation;
-    board.items.push(newItem);
+    (sink ?? board.items).push(newItem);
     return true;
   }
 
@@ -250,14 +250,14 @@ export function createDrops(ctx: DropsContext): Drops {
   // the linked source itself, so it must not be embedded
   // a second time). The size comes from loading it. Shared
   // by the drop flow and the live re-import.
-  async function addStoredImageCard(board: Board, stored: string, atWorld: Pt, group: number | null): Promise<boolean> {
+  async function addStoredImageCard(board: Board, stored: string, atWorld: Pt, group: number | null, sink?: Item[]): Promise<boolean> {
     const img = new Image();
     await new Promise<void>((resolve) => { img.onload = () => resolve(); img.onerror = () => resolve(); img.src = api.fileUrl(stored); });
     if (ctx.getBoard() !== board) { ctx.toast("Board switched — import stopped"); return false; }
     const nw = img.naturalWidth || 320, nh = img.naturalHeight || 240;
     const scale = nw > 320 ? 320 / nw : 1;
     const id = ctx.allocId();
-    board.items.push({ id, pos: atWorld, size: { w: Math.max(40, nw * scale), h: Math.max(40, nh * scale) }, group, kind: { Image: { path: stored } } });
+    (sink ?? board.items).push({ id, pos: atWorld, size: { w: Math.max(40, nw * scale), h: Math.max(40, nh * scale) }, group, kind: { Image: { path: stored } } });
     return true;
   }
 
@@ -590,19 +590,26 @@ export function createDrops(ctx: DropsContext): Drops {
     }
     if (!sameBoard() || findSourceGroup(ctx.getBoard(), path) !== group) { ctx.toast("Board switched — import stopped"); return; }
     const ids = members.map((it) => it.id);
+    // The rebuild lands in a scratch array, not the board:
+    // the add loop awaits (embeds, image loads), and the
+    // group can go away under it. Removing the old members
+    // first left the board half-rebuilt on any early return
+    // — the guard below stops the save, but the next save
+    // would still persist the partial board. Commit only
+    // after the final guard passes, so a stopped refresh
+    // leaves the board exactly as it was.
+    const rebuilt: Item[] = [];
     if (items.length === 0) {
       // Nothing mappable any more: fall back to one image
       // card of the whole file, as the drop does.
-      board.items = board.items.filter((it) => !ids.includes(it.id));
-      if (!(await addStoredImageCard(board, path, { x: anchor.x, y: anchor.y }, group))) return;
+      if (!(await addStoredImageCard(board, path, { x: anchor.x, y: anchor.y }, group, rebuilt))) return;
     } else {
       // The parser positions from the anchor, but the file's
       // content may start offset from it: translate so the
       // rebuilt group's top-left lands where the group is.
       const translated = translateImportedToAnchor(items, { x: anchor.x, y: anchor.y });
-      board.items = board.items.filter((it) => !ids.includes(it.id));
       for (const item of translated) {
-        if (!(await addImportedItem(board, item, group))) return;
+        if (!(await addImportedItem(board, item, group, rebuilt))) return;
       }
     }
     // The add loop awaited: the board may have switched
@@ -611,6 +618,9 @@ export function createDrops(ctx: DropsContext): Drops {
     // deselect the new board's cards (ids can collide) and
     // the save below would stamp the new board's group.
     if (!sameBoard() || findSourceGroup(ctx.getBoard(), path) !== group) { ctx.toast("Board switched — import stopped"); return; }
+    // The rebuilt cards land where the old members were:
+    // appended, as the old remove-then-push did.
+    board.items = [...board.items.filter((it) => !ids.includes(it.id)), ...rebuilt];
     ctx.clearSelection(ids);
     // The cards are rebuilt from the new bytes: record the
     // stat they came from, so the next change is detected

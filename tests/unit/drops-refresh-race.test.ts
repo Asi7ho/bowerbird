@@ -113,5 +113,10 @@ describe("refreshSource concurrency", () => {
     expect(clearSelectionCalls).toBe(0);
     expect(saveCalls).toBe(0);
     expect(board.groups?.[1]?.source).toBeUndefined();
+    // The board is intact, not just unsaved: the old
+    // members were never removed, and no rebuilt card
+    // landed in their place.
+    expect(board.items.map((it) => it.id)).toEqual([1, 2]);
+    expect(board.items.filter((it) => it.group === 1)).toHaveLength(2);
   });
 });
