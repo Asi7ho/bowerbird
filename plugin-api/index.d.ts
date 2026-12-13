@@ -405,6 +405,9 @@ export interface PluginBridge {
   aiHasKey(): Promise<boolean>;
   aiSetKey(key: string): Promise<boolean>;
   aiKeyNotice(): Promise<string | null>;
+  // openExternal takes only an http(s) URL, a mailto: to
+  // wren7762@gmail.com with subject/body parameters only, or
+  // a board-local file — anything else is refused.
   openExternal(target: string): Promise<void>;
   listBackups(): Promise<Array<{ name: string; items: number; size: number }>>;
   listAllBackups(): Promise<Array<{ name: string; items: number; size: number; mtimeMs: number }>>;
@@ -417,7 +420,10 @@ export interface PluginBridge {
   // Export the current board as a ZIP (null when the user
   // cancels), and import a board export — a ZIP file or
   // the folder it unzips to (null on cancel). The import
-  // returns the board resolved to this machine.
+  // returns the board resolved to this machine. An entry
+  // over 1 GB, or an import over 4 GB total, is refused;
+  // board.json is capped at 50 MB, the manifest at 1 MB,
+  // app state files at 10 MB.
   exportBoard(): Promise<string | null>;
   importBoard(): Promise<{ json: string; board_path: string; board_dir: string } | null>;
   listPlugins(): Promise<PluginManifest[]>;
@@ -936,6 +942,8 @@ export interface PluginContext {
     list: () => Promise<Array<{ name: string; current: boolean; items: number }>>;
     current: () => Promise<string>;
     create: (name: string) => Promise<{ name: string }>;
+    // switch returns false and stays on the current board
+    // when the current board cannot be saved.
     switch: (name: string, preserveUndo?: boolean) => Promise<boolean>;
     rename: (oldName: string, newName: string) => Promise<{ name: string }>;
     delete: (name: string, opts?: { confirmed?: boolean }) => Promise<{ wasCurrent: boolean }>;

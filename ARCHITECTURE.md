@@ -39,7 +39,8 @@ src/ui/               first-party UI plugins, one surface per
                       board-input.ts, board-render.ts,
                       board-state.ts, board-geometry.ts and
                       board-drag-preview.ts — with shortcuts.ts,
-                      overlay-placement.ts, text-measure.ts and
+                      overlay-placement.ts, text-measure.ts,
+                      external-change-dialog.ts and
                       recovery-dialog.ts alongside. Plus styles.css.
 plugins/              the eight bundled plugins (AI Chat, Multiple
                       Boards, Hide Button, Color
@@ -57,6 +58,7 @@ electron/             main process and the window.bowerbird bridge
 - **User plugins** (in `plugins/` or installed): loaded as ES modules over the `plugin:` scheme. `apiVersion` is checked, permissions are enforced. A plugin is written in TypeScript and compiled in the app when it loads — there is no build step (see PLUGIN_API.md).
 - **First-party plugins** (in `src/ui/`): ES modules imported by the core at boot, then `activate(api)` with the same `PluginContext` a user plugin gets, under a manifest that declares the same permissions. They run trusted: the host marks them first-party, which lets them dispatch on behalf of the user and the core and emit core events — a third-party plugin can only affect its own registrations (see `createContext` in `src/plugins/host.ts`). If a first-party plugin needs something new, that something still goes in the API.
 - **Required plugins.** The board, Settings, drawing tools and command palette are `required: true` and cannot be disabled: disabling the board removed the toolbar and the Settings window with it, so the app soft-locked with no way back. A required plugin is always enabled, whatever the enabled map says, so a stale `false` in plugins.json self-heals on the next boot. The other core plugins stay disableable — that is how a replacement UI plugin takes over.
+- **Startup activation.** Activation at startup runs in order, one plugin at a time, and a toggle waits for that plugin's startup activation to settle.
 
 ## Known boundary
 
