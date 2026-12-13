@@ -981,8 +981,15 @@ function registerIpc(): void {
     const targetDir = resolveSaveDir(dir);
     // A board refused at load for being over the cap: the
     // renderer holds a welcome board in memory, and saving
-    // it must not overwrite the oversized file.
-    if (oversizedBoards.has(path.resolve(targetDir))) return false;
+    // it must not overwrite the oversized file. The refusal
+    // is itself an offer, like the live-follow guard below:
+    // the renderer shows the dialog, and "keep mine"
+    // resolves it — without the flag the resolve throws and
+    // the dialog strands with saves blocked.
+    if (oversizedBoards.has(path.resolve(targetDir))) {
+      externalChangeOffered = true;
+      return false;
+    }
     const file = path.join(targetDir, "board.json");
     // Live-follow guard: if the file on disk changed since the
     // app last read or wrote it, an external writer (the CLI
