@@ -161,6 +161,9 @@ does not know.
   the outside edit. The refused edits are preserved in the
   recovery journal (see `electron/recovery.ts`, restorable from
   Versions), and the app shows the dialog above.
+- A `board.json` over 50 MB is refused on load: the app opens a
+  welcome board instead, the live-follow reload above never fires
+  for it, and a later save never overwrites it.
 - Backups are the app's hourly copies of `board.json` in
   `backups/` (newest 10 kept). A backup is also made before a
   reset or a restore, so either can be undone. A writer should
