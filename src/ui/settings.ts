@@ -400,31 +400,39 @@ function renderPluginSettings(): void {
       const id = (btn as HTMLElement).dataset.pluginToggle ?? "";
       const lp = api!.plugins.list().find((x) => x.id === id);
       if (!lp) return;
-      if (confirmingDisable?.id === id) {
-        // The confirm click: the warning is already shown,
-        // so disable now.
-        confirmingDisable = null;
-        await api!.plugins.setEnabled(id, false);
-      } else if (lp.active) {
-        // Disabling. If this plugin has cards on the board,
-        // ask first instead of toggling straight off: the
-        // row re-renders with the warning and a "Disable
-        // anyway" confirm. A plugin with no cards on the
-        // board disables at once, with nothing to warn about.
-        // A confirm left open on another plugin is dropped
-        // when this toggle is clicked.
-        const { count, frames } = countPluginCards(id);
-        if (count > 0) {
-          confirmingDisable = { id, count, frames };
-          renderPluginSettings();
-          return;
+      // A failed toggle must say so: setEnabled throws when
+      // the host gate token was never claimed, and without
+      // this the row just sits there, silently unchanged.
+      try {
+        if (confirmingDisable?.id === id) {
+          // The confirm click: the warning is already shown,
+          // so disable now.
+          confirmingDisable = null;
+          await api!.plugins.setEnabled(id, false);
+        } else if (lp.active) {
+          // Disabling. If this plugin has cards on the board,
+          // ask first instead of toggling straight off: the
+          // row re-renders with the warning and a "Disable
+          // anyway" confirm. A plugin with no cards on the
+          // board disables at once, with nothing to warn about.
+          // A confirm left open on another plugin is dropped
+          // when this toggle is clicked.
+          const { count, frames } = countPluginCards(id);
+          if (count > 0) {
+            confirmingDisable = { id, count, frames };
+            renderPluginSettings();
+            return;
+          }
+          confirmingDisable = null;
+          await api!.plugins.setEnabled(id, false);
+        } else {
+          // Enabling: no warning, the cards come back.
+          confirmingDisable = null;
+          await api!.plugins.setEnabled(id, true);
         }
-        confirmingDisable = null;
-        await api!.plugins.setEnabled(id, false);
-      } else {
-        // Enabling: no warning, the cards come back.
-        confirmingDisable = null;
-        await api!.plugins.setEnabled(id, true);
+      } catch (e) {
+        api!.ui.toast(`Could not change ${lp.name}: ${String(e)}`);
+        return;
       }
       refreshPluginUI();
     });
