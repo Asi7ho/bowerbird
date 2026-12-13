@@ -494,33 +494,65 @@ export function createExport(deps: ExportDeps): {
     const boardsRoot = path.join(deps.baseDir(), "boards");
     let displayName = "";
     let boardJson = "";
-    const files: Array<{ name: string; data: Buffer }> = [];
+    // Assets are written to disk one at a time, as they are
+    // read — never accumulated in memory. The writer runs
+    // only after board.json parses and the dest folder
+    // exists, so a refused import writes nothing.
+    let writeAssets: ((dest: string) => Promise<void>) | null = null;
     if (folder !== null) {
       const jsonFile = path.join(folder, "board.json");
       if (!fs.existsSync(jsonFile)) throw new Error("that folder is not a board export (no board.json)");
+      // Stat first: a folder board.json is read straight
+      // off disk, so it needs the same cap as the ZIP entry.
+      if (fs.statSync(jsonFile).size > MAX_IMPORT_BOARD_JSON_BYTES) throw new Error(IMPORT_TOO_LARGE_MESSAGE);
       boardJson = fs.readFileSync(jsonFile, "utf8");
+      const nameFile = path.join(folder, "display-name.txt");
       try {
-        displayName = fs.readFileSync(path.join(folder, "display-name.txt"), "utf8").trim();
-      } catch {
+        if (fs.existsSync(nameFile) && fs.statSync(nameFile).size > MAX_IMPORT_MANIFEST_BYTES) throw new Error(IMPORT_TOO_LARGE_MESSAGE);
+        displayName = fs.readFileSync(nameFile, "utf8").trim();
+      } catch (err) {
+        if (err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE) throw err;
         displayName = path.basename(folder);
       }
       const assets = path.join(folder, "assets");
-      if (fs.existsSync(assets)) {
+      writeAssets = async (dest: string) => {
+        if (!fs.existsSync(assets)) return;
+        const outDir = path.join(dest, "assets");
         for (const entry of fs.readdirSync(assets, { withFileTypes: true })) {
           if (!entry.isFile()) continue;
-          files.push({ name: entry.name, data: fs.readFileSync(path.join(assets, entry.name)) });
+          const src = path.join(assets, entry.name);
+          // Stat first, like the folder import: each asset
+          // draws from the same per-entry cap and budget.
+          let size: number;
+          try {
+            size = fs.statSync(src).size;
+          } catch {
+            continue;
+          }
+          if (size > maxEntryBytes || budget.remaining - size < 0) {
+            throw new Error(IMPORT_TOO_LARGE_MESSAGE);
+          }
+          budget.remaining -= size;
+          fs.mkdirSync(outDir, { recursive: true });
+          try {
+            fs.writeFileSync(path.join(outDir, deps.sanitise(entry.name)), fs.readFileSync(src));
+          } catch { /* a file that vanishes mid-import is skipped */ }
         }
-      }
+      };
     } else if (zip !== null) {
       const boardFile = zip.file("board.json");
       if (!boardFile) throw new Error("that zip is not a board export (no board.json)");
       boardJson = (await readZipEntryCapped(boardFile, MAX_IMPORT_BOARD_JSON_BYTES, budget)).toString("utf8");
       const nameFile = zip.file("display-name.txt");
       displayName = nameFile ? (await readZipEntryCapped(nameFile, MAX_IMPORT_MANIFEST_BYTES, budget)).toString("utf8").trim() : "board";
-      for (const [name, entry] of Object.entries(zip.files)) {
-        if (!name.startsWith("assets/") || entry.dir) continue;
-        files.push({ name: path.basename(name), data: await readZipEntryCapped(entry, maxEntryBytes, budget) });
-      }
+      writeAssets = async (dest: string) => {
+        const outDir = path.join(dest, "assets");
+        for (const [name, entry] of Object.entries(zip.files)) {
+          if (!name.startsWith("assets/") || entry.dir) continue;
+          fs.mkdirSync(outDir, { recursive: true });
+          fs.writeFileSync(path.join(outDir, deps.sanitise(path.basename(name))), await readZipEntryCapped(entry, maxEntryBytes, budget));
+        }
+      };
     } else {
       throw new Error("nothing to import");
     }
@@ -536,13 +568,7 @@ export function createExport(deps: ExportDeps): {
     fs.mkdirSync(dest, { recursive: true });
     fs.writeFileSync(path.join(dest, "board.json"), boardJson);
     fs.writeFileSync(path.join(dest, "display-name.txt"), displayName || path.basename(dest));
-    if (files.length > 0) {
-      const assets = path.join(dest, "assets");
-      fs.mkdirSync(assets, { recursive: true });
-      for (const f of files) {
-        fs.writeFileSync(path.join(assets, deps.sanitise(f.name)), f.data);
-      }
-    }
+    if (writeAssets) await writeAssets(dest);
     const boardPath = path.join(dest, "board.json");
     return { json: resolveBoardAssetPaths(boardJson, dest), board_path: boardPath, board_dir: dest };
   }
