@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createExport, joinInside, MAX_IMPORT_ZIP_BYTES, resolveBoardAssetPaths } from "../../electron/export";
+import { createExport, IMPORT_TOO_LARGE_MESSAGE, joinInside, MAX_IMPORT_ZIP_BYTES, newImportBudget, readZipEntryCapped, resolveBoardAssetPaths } from "../../electron/export";
 
 function sanitise(name: string): string {
   let out = name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
@@ -84,13 +84,14 @@ function makeInstall(root: string): { base: string; userData: string } {
   return { base, userData };
 }
 
-function makeExport(base: string, userData: string, currentBoard: string | null): ReturnType<typeof createExport> {
+function makeExport(base: string, userData: string, currentBoard: string | null, caps?: { maxImportEntryBytes?: number; maxImportTotalBytes?: number }): ReturnType<typeof createExport> {
   return createExport({
     baseDir: () => base,
     userDataDir: () => userData,
     currentBoardName: () => currentBoard,
     displayName: (dir: string) => fs.readFileSync(path.join(dir, "display-name.txt"), "utf8").trim(),
     sanitise,
+    ...caps,
   });
 }
 
@@ -450,5 +451,129 @@ describe("import refuses an oversized ZIP", () => {
     const { importExport } = makeExport(path.join(root, "base"), path.join(root, "userData"), null);
     await expect(importExport(big)).rejects.toThrow("too large");
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("refuses a zip bomb: a tiny entry that inflates past the per-entry cap", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-export-"));
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    zip.file("boards/Main/board.json", boardJson("/nowhere"));
+    // 100 KB of zeros: ~100 bytes compressed, 100 KB inflated.
+    zip.file("boards/Main/assets/bomb.bin", Buffer.alloc(100 * 1024, 0), { compression: "DEFLATE" });
+    const zipPath = path.join(root, "bomb.zip");
+    const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+    expect(zipBuffer.length).toBeLessThan(4096);
+    fs.writeFileSync(zipPath, zipBuffer);
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-fresh-"));
+    const { importExport } = makeExport(path.join(fresh, "base"), path.join(fresh, "userData"), null, { maxImportEntryBytes: 1024 });
+    await expect(importExport(zipPath)).rejects.toThrow(IMPORT_TOO_LARGE_MESSAGE);
+    // The bomb never landed on disk.
+    expect(fs.existsSync(path.join(fresh, "base", "assets", "bomb.bin"))).toBe(false);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
+  });
+
+  it("refuses an import whose entries add up past the total budget", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-export-"));
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    const board = boardJson("/nowhere");
+    zip.file("boards/Main/board.json", board);
+    zip.file("boards/Main/assets/photo.png", Buffer.alloc(1024, 0x41));
+    const zipPath = path.join(root, "over-budget.zip");
+    fs.writeFileSync(zipPath, await zip.generateAsync({ type: "nodebuffer" }));
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-fresh-"));
+    // The board alone fits; the board plus the asset does not.
+    const total = Buffer.byteLength(board, "utf8") + 512;
+    const { importExport } = makeExport(path.join(fresh, "base"), path.join(fresh, "userData"), null, { maxImportTotalBytes: total });
+    await expect(importExport(zipPath)).rejects.toThrow(IMPORT_TOO_LARGE_MESSAGE);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
+  });
+
+  it("streams an entry and aborts mid-entry, without buffering it whole", async () => {
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    zip.file("bomb.bin", Buffer.alloc(200 * 1024, 0), { compression: "DEFLATE" });
+    const loaded = await JSZip.loadAsync(await zip.generateAsync({ type: "nodebuffer" }));
+    const entry = loaded.file("bomb.bin")!;
+    // 200 KB of zeros against a 1 KB cap: the read must
+    // reject, not return 200 KB.
+    await expect(readZipEntryCapped(entry, 1024, newImportBudget(1024 * 1024))).rejects.toThrow(IMPORT_TOO_LARGE_MESSAGE);
+    // A small entry still reads whole.
+    zip.file("small.txt", "hello");
+    const loaded2 = await JSZip.loadAsync(await zip.generateAsync({ type: "nodebuffer" }));
+    const small = await readZipEntryCapped(loaded2.file("small.txt")!, 1024, newImportBudget(1024 * 1024));
+    expect(small.toString("utf8")).toBe("hello");
+  });
+});
+
+describe("single-board import writes assets to disk as read", () => {
+  it("imports a board folder and lands its assets on disk", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-export-"));
+    const boardDir = path.join(root, "board");
+    makeBoard(boardDir, "Solo");
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-fresh-"));
+    const { importExport } = makeExport(path.join(fresh, "base"), path.join(fresh, "userData"), null);
+    const out = await importExport(boardDir);
+    expect(out.board_dir).toBe(path.join(fresh, "base", "boards", "Solo"));
+    expect(fs.readFileSync(path.join(out.board_dir, "assets", "photo.png"), "utf8")).toBe("bytes-of-photo.png");
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
+  });
+
+  it("refuses a board folder whose asset is over the per-entry cap", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-export-"));
+    const boardDir = path.join(root, "board");
+    makeBoard(boardDir, "Solo");
+    fs.writeFileSync(path.join(boardDir, "assets", "big.bin"), Buffer.alloc(2048, 0x41));
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-fresh-"));
+    const { importExport } = makeExport(path.join(fresh, "base"), path.join(fresh, "userData"), null, { maxImportEntryBytes: 1024 });
+    await expect(importExport(boardDir)).rejects.toThrow(IMPORT_TOO_LARGE_MESSAGE);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
+  });
+
+  it("refuses a single-board ZIP whose asset is over the per-entry cap", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-export-"));
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    zip.file("board.json", JSON.stringify({ items: [], camera: { x: 0, y: 0, zoom: 1 }, next_id: 1, next_group: 1, bg: "#FFFFFF", grid: "Dots", groups: {} }));
+    zip.file("display-name.txt", "Solo");
+    zip.file("assets/big.bin", Buffer.alloc(2048, 0x41));
+    const zipPath = path.join(root, "solo.zip");
+    fs.writeFileSync(zipPath, await zip.generateAsync({ type: "nodebuffer" }));
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-fresh-"));
+    const { importExport } = makeExport(path.join(fresh, "base"), path.join(fresh, "userData"), null, { maxImportEntryBytes: 1024 });
+    await expect(importExport(zipPath)).rejects.toThrow(IMPORT_TOO_LARGE_MESSAGE);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
+  });
+});
+
+describe("folder import caps each file before reading it", () => {
+  it("refuses a full-export folder with a stray file over the per-entry cap", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-export-"));
+    const { base, userData } = makeInstall(root);
+    const { buildFullExportZip } = makeExport(base, userData, null);
+    const JSZip = (await import("jszip")).default;
+    const zip = await JSZip.loadAsync(await buildFullExportZip());
+    const folder = path.join(root, "unzipped");
+    for (const [name, entry] of Object.entries(zip.files)) {
+      if (entry.dir) continue;
+      const dest = path.join(folder, name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, await entry.async("nodebuffer"));
+    }
+    // A stray file at the export root: the importer never
+    // reads it, so only the folder walk's cap can refuse it.
+    // The cap sits above board.json (~2 KB) so the stray
+    // file is what trips it.
+    fs.writeFileSync(path.join(folder, "stray.bin"), Buffer.alloc(8192, 0x41));
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "bowerbird-fresh-"));
+    const { importExport } = makeExport(path.join(fresh, "base"), path.join(fresh, "userData"), null, { maxImportEntryBytes: 4096 });
+    await expect(importExport(folder)).rejects.toThrow(IMPORT_TOO_LARGE_MESSAGE);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
   });
 });
