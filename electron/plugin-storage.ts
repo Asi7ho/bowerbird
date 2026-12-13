@@ -9,6 +9,7 @@ import * as path from "node:path";
 import {
   loadSecureStore,
   migrateSecureStore as migrateSecureStoreIn,
+  ownValue,
   readSecureValue as readSecureValueFrom,
   saveSecureStore,
   writeSecureValue as writeSecureValueTo,
@@ -152,11 +153,39 @@ const electronSecureBackend: SecureBackend = {
 export async function readSecureValue(pluginId: string, key: string): Promise<string | null> {
   return readSecureValueFrom(loadSecureStorage(), electronSecureBackend, pluginId, key);
 }
+// Secure-store read-modify-writes run through one chain:
+// the write awaits encryption between load and save, so two
+// concurrent sets for different plugins load the same file
+// and the last save wins, losing the first — and a delete
+// racing a set is resurrected by the set's later save. Every
+// read-modify-write runs here, in call order (same pattern
+// as the plugin-toggle chain in src/plugins/host.ts). A
+// failed write must not break the chain for later ones.
+// The startup migration is not chained: it is awaited before
+// createWindow, so no renderer exists yet to race it.
+let secureWriteChain: Promise<void> = Promise.resolve();
+function chainSecureWrite<T>(run: () => Promise<T>): Promise<T> {
+  const out = secureWriteChain.then(run);
+  secureWriteChain = out.then(() => undefined, () => undefined);
+  return out;
+}
 export async function writeSecureValue(pluginId: string, key: string, value: string): Promise<boolean> {
-  const data = loadSecureStorage();
-  const ok = await writeSecureValueTo(data, electronSecureBackend, pluginId, key, value);
-  saveSecureStorage(data);
-  return ok;
+  return chainSecureWrite(async () => {
+    const data = loadSecureStorage();
+    const ok = await writeSecureValueTo(data, electronSecureBackend, pluginId, key, value);
+    saveSecureStorage(data);
+    return ok;
+  });
+}
+export async function deleteSecureValue(pluginId: string, key: string): Promise<void> {
+  return chainSecureWrite(async () => {
+    const data = loadSecureStorage();
+    const per = ownValue(data, pluginId);
+    if (per && typeof per === "object") {
+      delete per[key];
+      saveSecureStorage(data);
+    }
+  });
 }
 export async function secureStorageAvailable(): Promise<boolean> {
   // The sync isEncryptionAvailable is deprecated in
