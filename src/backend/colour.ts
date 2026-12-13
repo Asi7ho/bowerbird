@@ -79,22 +79,33 @@ export function linearGradientCoords(angle: number, box: { x: number; y: number;
   };
 }
 
+// A texture id, as a brush patch or a registry entry
+// carries it: a letter first, then letters, digits,
+// dashes and underscores, so it is safe inside an SVG
+// filter id (url(#texture-<id>)) and a board file.
+export function isTextureId(id: unknown): id is string {
+  return typeof id === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id);
+}
+
 // A colour data patch: the one `data` edit a plugin may make
-// on a core card. A stroke takes { color?, opacity?, gradient? } — a
-// non-empty subset of the three, each validated: the colour
-// is a normalised hex, the opacity a number 0–100, the
-// gradient a normalised linear gradient — or null, which
-// clears the gradient and leaves the stroke solid. A
+// on a core card. A stroke takes { color?, opacity?,
+// gradient?, texture?, width? } — a non-empty subset of
+// the five, each validated: the colour is a normalised
+// hex, the opacity a number 0–100, the gradient a
+// normalised linear gradient — or null, which clears the
+// gradient and leaves the stroke solid — the texture a
+// registered texture id, or null to clear it, and the
+// width the stroke's base width, 0 < width <= 64. A
 // swatch takes { hex }; anything else is not a colour
 // patch. A patch that leaves a field out leaves that
 // field alone, so recolouring a translucent stroke at
 // opacity 100 has to send opacity: 100 to restore it.
-export function colourDataPatch(item: Item, data: unknown): { color?: string; opacity?: number; gradient?: StrokeGradient | null } | { hex: string } | null {
+export function colourDataPatch(item: Item, data: unknown): { color?: string; opacity?: number; gradient?: StrokeGradient | null; texture?: string | null; width?: number } | { hex: string } | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const keys = Object.keys(data);
   if ("Stroke" in item.kind) {
-    if (keys.length === 0 || keys.some((k) => k !== "color" && k !== "opacity" && k !== "gradient")) return null;
-    const patch: { color?: string; opacity?: number; gradient?: StrokeGradient | null } = {};
+    if (keys.length === 0 || keys.some((k) => k !== "color" && k !== "opacity" && k !== "gradient" && k !== "texture" && k !== "width")) return null;
+    const patch: { color?: string; opacity?: number; gradient?: StrokeGradient | null; texture?: string | null; width?: number } = {};
     if ("color" in data) {
       const value = (data as { color?: unknown }).color;
       if (typeof value !== "string") return null;
@@ -116,6 +127,16 @@ export function colourDataPatch(item: Item, data: unknown): { color?: string; op
         if (!gradient) return null;
         patch.gradient = gradient;
       }
+    }
+    if ("texture" in data) {
+      const value = (data as { texture?: unknown }).texture;
+      if (value !== null && !isTextureId(value)) return null;
+      patch.texture = value;
+    }
+    if ("width" in data) {
+      const value = (data as { width?: unknown }).width;
+      if (typeof value !== "number" || !isFinite(value) || value <= 0 || value > 64) return null;
+      patch.width = value;
     }
     return patch;
   }
@@ -150,6 +171,11 @@ export function applyColourDataPatch(item: Item, data: unknown): boolean {
       if (patch.gradient === null) delete item.kind.Stroke.gradient;
       else item.kind.Stroke.gradient = patch.gradient;
     }
+    if (patch.texture !== undefined) {
+      if (patch.texture === null) delete item.kind.Stroke.texture;
+      else item.kind.Stroke.texture = patch.texture;
+    }
+    if (patch.width !== undefined) item.kind.Stroke.width = patch.width;
   }
   return true;
 }
