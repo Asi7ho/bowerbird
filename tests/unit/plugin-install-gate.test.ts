@@ -6,6 +6,15 @@
 // nothing leaves toggles refusing instead of writing unguarded.
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { PluginBridge, PluginHost, PluginManifest } from "bowerbird-plugin-api";
+import * as coreBoard from "../../src/ui/board";
+import * as coreDraw from "../../src/ui/drawing-tools";
+import * as corePalette from "../../src/ui/command-palette";
+import * as coreSettings from "../../src/ui/settings";
+import * as coreCards from "../../src/ui/cards";
+import * as coreToolbar from "../../src/ui/toolbar";
+import * as coreTitlebar from "../../src/ui/titlebar";
+import * as coreSearch from "../../src/ui/search";
+import { FIRST_PARTY_PLUGIN_IDS } from "../../electron/first-party-ids";
 
 function manifest(): PluginManifest {
   return {
@@ -77,5 +86,25 @@ describe("plugin enable/disable gate token", () => {
     await expect(setPluginEnabled("test-plugin", true)).rejects.toThrow("host gate token was not claimed");
     expect(setEnabled).not.toHaveBeenCalled();
     expect(activate).not.toHaveBeenCalled();
+  });
+});
+
+// The first-party id set must stay in step with the
+// first-party list src/main.ts passes to initPlugins: an id
+// missing from the set could be installed over, shadowing
+// the built-in plugin on the next launch.
+describe("first-party plugin ids stay in step", () => {
+  it("matches the first-party manifests src/main.ts activates", () => {
+    const activated = [
+      coreBoard.manifest,
+      coreDraw.manifest,
+      corePalette.manifest,
+      coreSettings.manifest,
+      coreCards.manifest,
+      coreToolbar.manifest,
+      coreTitlebar.manifest,
+      coreSearch.manifest,
+    ].map((m) => m.id);
+    expect([...FIRST_PARTY_PLUGIN_IDS].sort()).toEqual([...activated].sort());
   });
 });

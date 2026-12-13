@@ -25,6 +25,7 @@ import { fetchPublic, isPrivateHost, linkHref, metaContent, readCappedText, reso
 import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
+import { FIRST_PARTY_PLUGIN_IDS } from "./first-party-ids";
 import { MAX_PLUGIN_STORAGE_VALUE_BYTES, loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, ownValue, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, setOwnValue, writeSecureValue } from "./plugin-storage";
 // The plugin TypeScript transpiler, bundled into electron-dist at
 // build time (scripts/bundle-sucrase.mjs). The packaged app ships
@@ -687,24 +688,6 @@ const pluginDirs = new Map<string, string>(); // id -> folder, refreshed by list
 // directly has no token, so main refuses it.
 let pluginGateToken: string | null = null;
 let pluginGateClaimedBy: WebContents | null = null;
-
-// Ids the app's own first-party plugins hold (src/main.ts,
-// initPlugins). listPlugins only sees plugin folders, so a
-// first-party id is invisible to the clash check below —
-// without this, installing over one would shadow it on the
-// next launch, and the routing gate relies on the palette id
-// belonging only to the palette. Keep this in step with the
-// first-party list in src/main.ts.
-const FIRST_PARTY_PLUGIN_IDS = new Set([
-  "core-board",
-  "core-draw",
-  "command-palette",
-  "core-settings",
-  "core-cards",
-  "core-toolbar",
-  "core-titlebar",
-  "core-search",
-]);
 
 function listPlugins(): Array<Record<string, unknown>> {
   const enabled = loadPluginEnabled();
