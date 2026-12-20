@@ -1166,9 +1166,11 @@ function registerTexture(pluginId: string, def: { id: string; label: string; fil
 }
 
 // Every registered texture, in registration order, for
-// the board renderer and the stroke renderer.
+// the board renderer and the stroke renderer. Copies:
+// the registry objects are the host's, and a caller
+// rewriting pluginId would defeat deactivation cleanup.
 export function listTextures(): Array<RegisteredTexture> {
-  return Array.from(textures.values());
+  return Array.from(textures.values(), (t) => ({ ...t }));
 }
 
 function registerOverlay(pluginId: string, def: PluginOverlayDef): void {

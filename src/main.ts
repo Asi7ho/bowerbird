@@ -28,7 +28,7 @@ import { showExternalChangeDialog } from "./ui/external-change-dialog";
 import {
   Board, Camera, Item, Layer, Pt, ShapeKind, Size, StrokeGradient,
   applyColourDataPatch, boardGet, centre, clampZoom, createLayer, defaultLayer, deleteLayer, elementPoint, elementSize,
-  getBoardExtension, healDuplicateIds, healLayers, hitTest, isItemLocked, isItemVisible, isValidCurvePoints, itemLayerId, itemsCentre,
+  getBoardExtension, healDuplicateIds, healLayers, hitTest, isItemLocked, isItemVisible, isTextureId, isValidCurvePoints, itemLayerId, itemsCentre,
   lassoSelect, layerById, marquee, moveLayer, moveSelection, normaliseGradient, removeBoardExtension, renameLayer,
   resizeItem, screenToWorld, select, setBoardExtension, setItemLayer, setLayerLocked,
   setLayerVisible, strokesWithin, zoomCamera,
@@ -904,14 +904,21 @@ async function init(): Promise<void> {
       emitPluginEvent("pen");
       return true;
     },
-    getStrokeDefaults: (kind) => ({ ...strokeDefaults[kind] }),
+    getStrokeDefaults: (kind) => {
+      const d = strokeDefaults[kind] ?? {};
+      // Copy the curve too, as the setter does: a shared
+      // array would let a caller reshape the stored
+      // default past its validation.
+      return { ...d, ...(d.curve ? { curve: d.curve.map((p) => ({ ...p, ...(p.out ? { out: { ...p.out } } : {}), ...(p.in ? { in: { ...p.in } } : {}) })) } : {}) };
+    },
     setStrokeDefaults: (kind, defaults) => {
+      if (!(kind in strokeDefaults) || !defaults || typeof defaults !== "object") return;
       // A call replaces the kind's defaults whole: an
       // omitted field uses the built-in. Bad values are
       // ignored field by field, never stored.
       const next: StrokeDefaults = {};
       if (typeof defaults.width === "number" && isFinite(defaults.width)) next.width = Math.min(32, Math.max(1, defaults.width));
-      if (defaults.texture === null || typeof defaults.texture === "string") next.texture = defaults.texture;
+      if (defaults.texture === null || isTextureId(defaults.texture)) next.texture = defaults.texture;
       if (typeof defaults.marker === "boolean") next.marker = defaults.marker;
       if (defaults.curve === null) next.curve = null;
       else if (isValidCurvePoints(defaults.curve)) {
@@ -931,6 +938,7 @@ async function init(): Promise<void> {
       emitPluginEvent("pen");
     },
     clearStrokeDefaults: (kind) => {
+      if (!(kind in strokeDefaults)) return;
       strokeDefaults[kind] = {};
       emitPluginEvent("pen");
     },
