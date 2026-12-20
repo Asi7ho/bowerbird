@@ -179,12 +179,31 @@ function ensureStrokeFilters(): void {
   }
   const textures = S.api.brushes.listTextures();
   for (const t of textures) {
-    if (svg.querySelector(`#texture-${t.id}`)) continue;
+    const existing = svg.querySelector(`#texture-${t.id}`);
+    // Unchanged: keep the compiled filter. A texture
+    // re-registered with new markup replaces it, as the
+    // registry promises; an unbuildable one is remembered
+    // so it is not re-parsed on every render.
+    if (builtTextureSvg.get(t.id) === t.filterSvg && (existing || unbuildableTextures.has(t.id))) continue;
     const filter = buildTextureFilter(t.id, t.filterSvg);
-    if (filter) defs.appendChild(filter);
+    builtTextureSvg.set(t.id, t.filterSvg);
+    if (filter) {
+      unbuildableTextures.delete(t.id);
+      if (existing) existing.replaceWith(filter);
+      else defs.appendChild(filter);
+    } else {
+      unbuildableTextures.add(t.id);
+      existing?.remove();
+    }
   }
   for (const el of Array.from(svg.querySelectorAll("filter[id^='texture-']"))) {
     if (!textures.some((t) => `texture-${t.id}` === el.id)) el.remove();
+  }
+  for (const id of Array.from(builtTextureSvg.keys())) {
+    if (!textures.some((t) => t.id === id)) {
+      builtTextureSvg.delete(id);
+      unbuildableTextures.delete(id);
+    }
   }
 }
 
@@ -198,15 +217,29 @@ const TEXTURE_PRIMITIVES = new Set([
   "feComponentTransfer", "feFuncR", "feFuncG", "feFuncB", "feFuncA",
 ]);
 
-// Strip handler and link attributes from a filter node
-// and its children: markup parsed from a string carries
-// them, and a filter primitive has no use for either.
+// The markup each built filter came from, by texture
+// id, and the ids whose markup built nothing.
+const builtTextureSvg = new Map<string, string>();
+const unbuildableTextures = new Set<string>();
+
+// Strip handler, link and style attributes from a filter
+// node, and drop nested elements that are not the
+// primitive's own children: markup parsed from a string
+// carries them, and a filter primitive has no use for
+// either. Only feFunc* under feComponentTransfer and
+// feMergeNode under feMerge may nest.
 function cleanFilterNode(node: Element): void {
   for (const attr of Array.from(node.attributes)) {
     const name = attr.name.toLowerCase();
-    if (name.startsWith("on") || name === "href" || name.endsWith(":href")) node.removeAttribute(attr.name);
+    if (name.startsWith("on") || name === "href" || name.endsWith(":href") || name === "style") node.removeAttribute(attr.name);
   }
-  for (const child of Array.from(node.children)) cleanFilterNode(child);
+  const allowed = node.tagName === "feComponentTransfer"
+    ? new Set(["feFuncR", "feFuncG", "feFuncB", "feFuncA"])
+    : node.tagName === "feMerge" ? new Set(["feMergeNode"]) : new Set<string>();
+  for (const child of Array.from(node.children)) {
+    if (!allowed.has(child.tagName)) child.remove();
+    else cleanFilterNode(child);
+  }
 }
 
 function buildTextureFilter(id: string, filterSvg: string): SVGElement | null {

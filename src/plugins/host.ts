@@ -1158,8 +1158,8 @@ function registerCommand(pluginId: string, def: PluginCommandDef): void {
 // rebuilds the filter defs on the next render.
 function registerTexture(pluginId: string, def: { id: string; label: string; filterSvg: string }): void {
   if (!isTextureId(def.id)) throw new Error(`Plugin ${pluginId} texture id ${String(def.id)} is not a valid texture id`);
-  if (typeof def.label !== "string" || !def.label.trim()) throw new Error(`Plugin ${pluginId} texture ${def.id} needs a label`);
-  if (typeof def.filterSvg !== "string" || !def.filterSvg.trim()) throw new Error(`Plugin ${pluginId} texture ${def.id} needs filter SVG`);
+  if (typeof def.label !== "string" || !def.label.trim() || def.label.length > 200) throw new Error(`Plugin ${pluginId} texture ${def.id} needs a label`);
+  if (typeof def.filterSvg !== "string" || !def.filterSvg.trim() || def.filterSvg.length > 16384) throw new Error(`Plugin ${pluginId} texture ${def.id} needs filter SVG`);
   const existing = textures.get(def.id);
   if (existing && existing.pluginId !== pluginId) throw new Error(`Texture ${def.id} is already registered by ${existing.pluginId}`);
   textures.set(def.id, { id: def.id, label: def.label, filterSvg: def.filterSvg, pluginId });
