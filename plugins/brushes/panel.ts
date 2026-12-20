@@ -472,6 +472,12 @@ function renderBrushes(): void {
     main.append(preview, nameEl);
     main.addEventListener("click", activate);
     meta.appendChild(main);
+    // The row's padding still selects, as before; clicks
+    // on a button inside it already handled themselves.
+    row.addEventListener("click", (e) => {
+      if ((e.target as Element).closest("button")) return;
+      activate();
+    });
     const del = svgButton(`Delete ${preset.name}`, "Delete brush", TRASH_SVG);
     del.addEventListener("click", (e) => {
       // The delete sits inside the row: keep its click
