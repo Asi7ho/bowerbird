@@ -245,6 +245,13 @@ export function initPanel(a: PluginContext, initial: BrushStore): void {
 }
 
 export function clearPanel(): void {
+  // Flush a pending debounced save first: disabling
+  // within 250 ms of an edit must not lose the edit.
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (api?.storage) void api.storage.set("brushes", store).catch(() => { /* storage is a convenience, not a brush */ });
+  }
   if (api?.events) api.events.off("tool", onToolChange);
   if (api?.events) api.events.off("board", onBoardChange);
   if (api?.events) api.events.off("pen", onPenChange);
@@ -257,8 +264,6 @@ export function clearPanel(): void {
   expandedId = null;
   closeDraft();
   brushesEl = null;
-  if (saveTimer !== null) clearTimeout(saveTimer);
-  saveTimer = null;
   panelUndoStack = [];
   panelRedoStack = [];
   boardEditsSincePanelEdit = 0;
