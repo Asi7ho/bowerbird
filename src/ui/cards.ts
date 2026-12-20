@@ -150,6 +150,11 @@ export function activate(api: PluginContext): void {
   };
   const safeColor = (v: unknown, fallback: string): string =>
     typeof v === "string" && /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(v) ? v : fallback;
+  // A board file's width, made safe to interpolate: a
+  // crafted board could otherwise break out of the
+  // stroke-width attribute. Same bound as a brush patch.
+  const safeWidth = (v: unknown, fallback: number): number =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(64, v) : fallback;
   // Markdown is a per-character regex walk, so re-parsing every note
   // on every render is the most expensive part of a rebuild for a
   // text-heavy board. Cache it per item object, invalidated by the
@@ -205,7 +210,7 @@ export function activate(api: PluginContext): void {
       // for a triangle. A shape saved before outlines
       // existed has no outline flag, and draws filled.
       if (outline) {
-        return `<div class="${c.cls} shape" data-id="${c.id}" style="${c.style}background:transparent;border:none;border-radius:${radius}"><div class="inner" style="width:100%;height:100%">${shapeOutlineSvg(shape, item.size.w, item.size.h, fillColor, width ?? 4)}</div></div>`;
+        return `<div class="${c.cls} shape" data-id="${c.id}" style="${c.style}background:transparent;border:none;border-radius:${radius}"><div class="inner" style="width:100%;height:100%">${shapeOutlineSvg(shape, item.size.w, item.size.h, fillColor, safeWidth(width, 4))}</div></div>`;
       }
       // Outer card is transparent with no hairline border,
       // so an ellipse is really an ellipse: a filled outer
@@ -254,7 +259,8 @@ export function activate(api: PluginContext): void {
         if (p.x > maxX) maxX = p.x;
         if (p.y > maxY) maxY = p.y;
       }
-      const pad = Math.ceil(strokeMaxWidth(st) / 2) + 1;
+      const width = safeWidth(st.width, 3);
+      const pad = Math.ceil(strokeMaxWidth({ ...st, width }) / 2) + 1;
       const vw = Math.max(1, maxX - minX) + pad * 2;
       const vh = Math.max(1, maxY - minY) + pad * 2;
       const color = safeColor(st.color, "#1A1A1A");
@@ -302,12 +308,12 @@ export function activate(api: PluginContext): void {
         const spts = smoothStrokeSamples(pts);
         const sprs = smoothStrokePressures(st.pressures);
         for (let i = 0; i + 1 < spts.length; i++) {
-          const w = pressureWidth(st.width, (sprs[i] + sprs[i + 1]) / 2);
+          const w = pressureWidth(width, (sprs[i] + sprs[i + 1]) / 2);
           inner += `<line x1="${spts[i].x}" y1="${spts[i].y}" x2="${spts[i + 1].x}" y2="${spts[i + 1].y}" stroke="${paint}" stroke-width="${w}" stroke-linecap="round"${marker} />`;
         }
       } else {
-        const d = strokePath(item, pts, color, st.width);
-        inner += `<path d="${d}" fill="none" stroke="${paint}" stroke-width="${st.width}" stroke-linecap="round" stroke-linejoin="round"${marker} />`;
+        const d = strokePath(item, pts, color, width);
+        inner += `<path d="${d}" fill="none" stroke="${paint}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${marker} />`;
       }
       if (filter) inner += `</g>`;
       return `<div class="${c.cls} stroke" data-id="${c.id}" style="${c.style}background:transparent;border:none"><svg viewBox="${minX - pad} ${minY - pad} ${vw} ${vh}" style="position:absolute;left:${-pad}px;top:${-pad}px;width:calc(100% + ${pad * 2}px);height:calc(100% + ${pad * 2}px);overflow:visible" aria-hidden="true">${defs}${inner}</svg></div>`;

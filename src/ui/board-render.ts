@@ -250,7 +250,8 @@ function renderConnectors(board: Board): void {
       // The line's own width, 2 before widths existed;
       // a selected line is at least 3, so it still reads
       // as selected when its width is thinner than that.
-      const w = item.kind.Connector.width ?? 2;
+      const rawW = item.kind.Connector.width;
+      const w = typeof rawW === "number" && Number.isFinite(rawW) && rawW > 0 ? Math.min(64, rawW) : 2;
       const sw = sel ? Math.max(3, w) : w;
       S.worldEl.appendChild(svgEl2("line", { x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y), stroke: sel ? ACCENT : item.kind.Connector.color, "stroke-width": String(sw) }));
       const dx = b.x - a.x, dy = b.y - a.y;
