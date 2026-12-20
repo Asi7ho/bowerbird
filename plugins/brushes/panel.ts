@@ -434,7 +434,6 @@ function renderBrushes(): void {
     const preview = document.createElement("div");
     preview.className = "br-preview";
     preview.innerHTML = previewSvg(preset);
-    row.appendChild(preview);
     const meta = document.createElement("div");
     meta.className = "br-brush-meta";
     row.appendChild(meta);
@@ -444,18 +443,31 @@ function renderBrushes(): void {
     nameEl.title = `${preset.name} — ${textureLabel(preset.texture)}`;
     const activate = (): void => {
       const wasOpen = expandedId === preset.id;
+      const hadFocus = list.contains(document.activeElement);
       selectedId = preset.id;
       activeBrushId = preset.id;
       applyBrush(a, preset);
       if (wasOpen) closeExpansion();
       else openExpansion(preset);
       renderBrushes();
+      // The rebuild destroyed the focused button; put
+      // focus back on this brush so keyboard use and
+      // the panel's Ctrl+Z keep working.
+      if (hadFocus) list.querySelector<HTMLElement>(`.br-brush-main[data-index="${index}"]`)?.focus({ preventScroll: true });
     };
-    // The whole row is the click target: name, preview
-    // or the space between them all select the brush.
-    row.addEventListener("click", activate);
-    meta.appendChild(nameEl);
-    const del = svgButton("Delete brush", "Delete brush", TRASH_SVG);
+    // Preview and name are one real button: keyboard
+    // reachable, with the active and expanded states a
+    // screen reader can announce. Delete stays a sibling.
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "br-brush-main";
+    main.dataset.index = String(index);
+    main.setAttribute("aria-pressed", String(activeBrushId === preset.id));
+    main.setAttribute("aria-expanded", String(expandedId === preset.id));
+    main.append(preview, nameEl);
+    main.addEventListener("click", activate);
+    meta.appendChild(main);
+    const del = svgButton(`Delete ${preset.name}`, "Delete brush", TRASH_SVG);
     del.addEventListener("click", (e) => {
       // The delete sits inside the row: keep its click
       // from selecting the brush it deletes.
@@ -869,6 +881,7 @@ function renderExpansion(list: HTMLElement, index: number): void {
   cancelBtn.addEventListener("click", () => {
     closeExpansion();
     renderBrushes();
+    focusList();
   });
   row.appendChild(cancelBtn);
   const deleteBtn = document.createElement("button");
