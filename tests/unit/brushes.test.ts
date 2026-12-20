@@ -206,6 +206,12 @@ describe("brush store", () => {
     expect(second.store.textures[1].id).toBe("tex-2");
     expect(second.store.presets).toEqual(first.store.presets);
   });
+  it("createPreset never saves a curve storage would refuse", () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ({ x: i / 8, y: i / 8 }));
+    const made = createPreset(seeded(), { name: "Many", curve: nine });
+    expect(made.store.presets[made.index].curve).toEqual(LINEAR_CURVE);
+    expect(parseStored(made.store)).not.toBeNull();
+  });
   it("renamePreset trims, refuses an empty name, and leaves the input alone", () => {
     const before = seeded();
     expect(renamePreset(before, 1, "  Soft  ").presets[1].name).toBe("Soft");

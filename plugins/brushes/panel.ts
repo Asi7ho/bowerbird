@@ -710,6 +710,9 @@ function renderCurveGraph(host: HTMLElement, initialCurve: CurvePoint[], onCommi
       return;
     }
     lastTap = null;
+    // Storage holds at most 8 points; a ninth would
+    // reseed the whole library on the next load.
+    if (points.length >= 8) return;
     // Clicked empty graph: add a point there, then drag it.
     const at = toGraph(e);
     let atIndex = points.findIndex((q) => q.x > at.x);
