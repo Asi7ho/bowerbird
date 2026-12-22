@@ -28,6 +28,40 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+// The file types a double-click may open, by extension
+// (lowercase, with the dot). Built from the extensions the
+// app already knows: the drop gate in src/backend/drops.ts
+// (images, svg, psd, ai, pdf, audio, video, text) and
+// MODEL3D_EXTENSIONS in src/backend/model3d.ts. The 3D list
+// lives in the renderer, which imports three, so it is
+// mirrored here rather than imported — keep the two in
+// sync. .gltf stays out for the same reason it stays out
+// of the drop gate: its geometry lives in a separate .bin
+// that would not be embedded with it. .url/.webloc stay
+// out too: a drop turns them into a UrlCard, they never
+// land as a card path, and opening one would hand an
+// arbitrary URL to the browser past the https-only gate.
+//
+// Anything outside this set is refused: without it, a
+// crafted shared board could put an executable (.app,
+// .exe, .sh, .command, …) in a card's path and double-click
+// would run it through the system default app.
+export const OPENABLE_EXTENSIONS = new Set([
+  // Images the board can show.
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+  // A parsed SVG, or one landed whole as an image card.
+  ".svg",
+  // Design files, opened in their editor (see below).
+  ".psd", ".ai",
+  // Documents.
+  ".pdf", ".txt", ".md",
+  // Audio and video the board can play.
+  ".mp3", ".wav", ".flac", ".ogg", ".m4a",
+  ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v",
+  // 3D models — mirrors MODEL3D_EXTENSIONS.
+  ".glb", ".obj", ".fbx", ".stl", ".usdz", ".dae",
+]);
+
 export type OpenTarget =
   | { via: "bundle"; id: string }
   | { via: "name"; name: string };
@@ -84,6 +118,16 @@ async function defaultRunOpen(target: OpenTarget, file: string): Promise<void> {
 
 export async function openBoardFile(local: string, deps: OpenBoardFileDeps): Promise<string> {
   const platform = deps.platform ?? process.platform;
+  // Refuse anything the app does not know: the caller is a
+  // card path out of a board file, which a shared board can
+  // set to anything. The throw reaches the renderer as an
+  // ipc rejection, and board-input toasts it plainly
+  // ("Could not open …: …"), so nothing opens and the user
+  // is told why.
+  const ext = path.extname(local).toLowerCase();
+  if (!OPENABLE_EXTENSIONS.has(ext)) {
+    throw new Error(ext ? `${ext} files can't be opened from a board` : "files without an extension can't be opened from a board");
+  }
   if (platform === "darwin") {
     const runOpen = deps.runOpen ?? defaultRunOpen;
     for (const target of editorCandidates(path.extname(local).toLowerCase())) {
