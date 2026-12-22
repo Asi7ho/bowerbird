@@ -26,7 +26,7 @@ import { isAllowedAiBase, isAllowedAiRedirectTarget } from "./ai-allowlist";
 import { openBoardFile } from "./open-with";
 import { CORNERS, clampPanelWidth, cleanShortcuts, parseAppSettings, serialiseAppSettings } from "./app-settings";
 import { FIRST_PARTY_PLUGIN_IDS } from "./first-party-ids";
-import { MAX_PLUGIN_STORAGE_VALUE_BYTES, loadPluginEnabled, loadPluginStorage, loadSecureStorage, migrateSecureStore, ownValue, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, saveSecureStorage, secureStorageAvailable, secureStoragePath, setOwnValue, writeSecureValue } from "./plugin-storage";
+import { MAX_PLUGIN_STORAGE_VALUE_BYTES, deleteSecureValue, loadPluginEnabled, loadPluginStorage, migrateSecureStore, ownValue, pluginCandidates, pluginEnabledPath, pluginStoragePath, readSecureValue, savePluginEnabled, savePluginStorage, secureStorageAvailable, secureStoragePath, setOwnValue, writeSecureValue } from "./plugin-storage";
 // The plugin TypeScript transpiler, bundled into electron-dist at
 // build time (scripts/bundle-sucrase.mjs). The packaged app ships
 // no node_modules, so the transpiler is a file inside electron-dist.
@@ -300,7 +300,13 @@ function startBoardWatcher(): void {
           json = fs.readFileSync(boardPath(), "utf8");
         } catch { return; }
         if (json === lastSavedFor(boardDir())) return; // the app's own save
-        setLastSaved(boardDir(), json);
+        // No re-baseline here: the guard stays armed until
+        // the renderer reloads (loadBoard) or keeps its own
+        // copy (resolve-external-change). Re-baselining
+        // would disarm it, so a save dispatched before the
+        // reload lands could overwrite the outside edit —
+        // and a board switch while the dialog is open could
+        // do the same (see switchToBoard).
         oversizedBoards.delete(path.resolve(boardDir()));
         externalChangeOffered = true;
         boardView?.webContents.send("bowerbird:board-changed-external");
@@ -973,13 +979,16 @@ function registerIpc(): void {
   // live-follow guard. Returns false when an external
   // writer changed the file since the app last read or
   // wrote it — the caller's board is stale and must reload
-  // instead of overwriting. The write goes to the board
-  // the save was taken from (dir), not to whichever board
-  // is current when the write lands: a save dispatched
-  // before a board switch must not land in the new board's
-  // file. Shared by the async save and the synchronous
-  // unload flush.
-  function saveBoardJson(json: string, dir?: unknown): boolean {
+  // instead of overwriting. Returns "too-large" when the
+  // board itself is over the 50 MB cap: that is not an
+  // outside edit, and the renderer must say so instead of
+  // opening the conflict dialog for it. The write goes to
+  // the board the save was taken from (dir), not to
+  // whichever board is current when the write lands: a save
+  // dispatched before a board switch must not land in the
+  // new board's file. Shared by the async save and the
+  // synchronous unload flush.
+  function saveBoardJson(json: string, dir?: unknown): boolean | "too-large" {
     // Every other write path is capped (embed-file-bytes is
     // 50 MB); a 2,000-card board is ~300 KB, so the same cap
     // here leaves absurd saves no room to block the main
@@ -987,7 +996,7 @@ function registerIpc(): void {
     // like the load cap: json.length counts UTF-16 code units,
     // so a board of astral-plane characters could pass a
     // length check and still be over the cap on disk.
-    if (Buffer.byteLength(json, "utf8") > MAX_BOARD_JSON_BYTES) return false;
+    if (Buffer.byteLength(json, "utf8") > MAX_BOARD_JSON_BYTES) return "too-large";
     const targetDir = resolveSaveDir(dir);
     // A board refused at load for being over the cap: the
     // renderer holds a welcome board in memory, and saving
@@ -1088,7 +1097,9 @@ function registerIpc(): void {
   // quitting would be lost. Only the unload flush uses
   // this; ordinary saves stay async.
   ipcMain.on("bowerbird:save-board-sync", (event, json: string, dir?: unknown) => {
-    event.returnValue = saveBoardJson(json, dir);
+    // The sync flush only needs landed / not landed: a
+    // "too-large" board did not land, same as a refusal.
+    event.returnValue = saveBoardJson(json, dir) === true;
   });
 
   // Delete/reset: remove everything saved in the whiteboard — the
@@ -2042,14 +2053,9 @@ function registerIpc(): void {
     if (pluginId === "ai" && key === "apiKey") throw new Error("the AI key is set through ai-set-key");
     return writeSecureValue(pluginId, key, value);
   });
-  ipcMain.handle("bowerbird:secure-storage-delete", (_event, pluginId: string, key: string) => {
+  ipcMain.handle("bowerbird:secure-storage-delete", async (_event, pluginId: string, key: string) => {
     if (pluginId === "ai" && key === "apiKey") throw new Error("the AI key is managed through ai-set-key");
-    const data = loadSecureStorage();
-    const per = ownValue(data, pluginId);
-    if (per && typeof per === "object") {
-      delete per[key];
-      saveSecureStorage(data);
-    }
+    await deleteSecureValue(pluginId, key);
   });
   ipcMain.handle("bowerbird:set-corner", (_event, corner: string) => {
     if (!CORNERS.includes(corner)) return cornerReveal;
