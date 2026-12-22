@@ -18,9 +18,11 @@ export function showExternalChangeDialog(opts: {
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
   sheet.setAttribute("aria-label", "Board updated on disk");
+  sheet.setAttribute("aria-describedby", "external-change-body");
   const title = document.createElement("h2");
   title.textContent = "Board updated on disk";
   const body = document.createElement("p");
+  body.id = "external-change-body";
   body.textContent =
     `The board file changed outside Bowerbird while you had unsaved changes. ` +
     `Reload to take the outside version — your changes stay in Versions — ` +
@@ -56,7 +58,21 @@ export function showExternalChangeDialog(opts: {
   });
   // Typing in the dialog must never switch tools or delete a
   // card: the core window handler sees every keydown.
-  sheet.addEventListener("keydown", (e) => e.stopPropagation());
+  // Tab cycles between the two buttons instead of escaping
+  // onto the board behind the modal (the recovery dialog's
+  // handler, minus Escape: choosing is mandatory here —
+  // dismissing would leave saves blocked forever).
+  sheet.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key !== "Tab") return;
+    if (e.shiftKey && document.activeElement === reloadBtn) {
+      e.preventDefault();
+      keepBtn.focus();
+    } else if (!e.shiftKey && document.activeElement === keepBtn) {
+      e.preventDefault();
+      reloadBtn.focus();
+    }
+  });
   actions.appendChild(reloadBtn);
   actions.appendChild(keepBtn);
   sheet.appendChild(title);
