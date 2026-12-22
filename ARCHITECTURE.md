@@ -42,11 +42,11 @@ src/ui/               first-party UI plugins, one surface per
                       overlay-placement.ts, text-measure.ts,
                       external-change-dialog.ts and
                       recovery-dialog.ts alongside. Plus styles.css.
-plugins/              the eight bundled plugins (AI Chat, Multiple
+plugins/              the nine bundled plugins (AI Chat, Multiple
                       Boards, Hide Button, Color
-                      Management, Presentation, Tidy Up, Visual
-                      Library, Voice Notes). Same API, opt-in, written in
-                      TypeScript.
+                      Management, Brush Library, Presentation,
+                      Tidy Up, Visual Library, Voice Notes).
+                      Same API, opt-in, written in TypeScript.
 electron/             main process and the window.bowerbird bridge
                       (board load/save, files, window controls,
                       plugin IPC). TypeScript, compiled to
