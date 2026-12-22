@@ -74,6 +74,24 @@
   gap: 8px;
 }
 
+/* The row's button: preview and name, no chrome of its
+   own — the row carries the hover and active tints. */
+.plugin-panel-body .br-brush-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .br-brush .br-icon-btn {
   opacity: 0;
 }

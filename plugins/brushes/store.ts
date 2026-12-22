@@ -152,7 +152,9 @@ export function createPreset(store: BrushStore, base?: Partial<BrushPreset>): { 
     // An explicit name wins; a blank one auto-names, as before.
     name: base?.name?.trim() ? base.name.trim() : nextPresetName(store),
     texture: base?.texture ?? null,
-    curve: base?.curve ? copyCurve(base.curve) : copyCurve(LINEAR_CURVE),
+    // Only a curve storage would accept: an invalid one
+    // saved here would reseed the whole library on load.
+    curve: (base?.curve ? parseCurvePoints(base.curve) : null) ?? copyCurve(LINEAR_CURVE),
     // The base's family, else the base texture's family:
     // a copy of a pencil brush stays a pencil brush.
     family: base?.family ?? familyForTextureId(base?.texture ?? null) ?? "pen",
