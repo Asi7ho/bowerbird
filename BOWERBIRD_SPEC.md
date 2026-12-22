@@ -2,10 +2,14 @@
 
 This is the stable shape of a Bowerbird board on disk, written down
 so anything that can run a shell can read and write a board with the
-app closed — an agent, a script, another editor. The app follows an
-externally changed board within about 300 ms (the file watcher
-debounces for 300 ms, then it reloads the board file; undo history
-survives, the redo chain clears).
+app closed — an agent, a script, another editor. The app watches
+the board file and follows an outside edit within about 300 ms
+(the file watcher debounces for 300 ms). The reload is automatic
+only when the board is clean and no note edit is in progress;
+otherwise the app shows a dialog — Reload takes the disk board,
+Keep mine leaves it alone until the next save overwrites it — and
+saves stay blocked until one is chosen. Undo history survives a
+reload, the redo chain clears.
 
 The format is versioned by this document, not by a field in the
 file: a board the app wrote is a board the CLI and the spec describe.
@@ -114,7 +118,7 @@ An item:
 | Kind | Fields |
 | --- | --- |
 | `Text` | `text`, `bold`, `size`, `color`, `bg?` |
-| `Shape` | `shape` (`rect`, `ellipse`, `triangle`, `diamond`, `hexagon`, `star`, `arrow`), `fill`, `outline?` (true: stroked edge, no fill) |
+| `Shape` | `shape` (`rect`, `ellipse`, `triangle`, `diamond`, `hexagon`, `star`, `arrow`), `fill`, `outline?` (true: stroked edge, no fill), `width?` (the outline's width; missing means 4) |
 | `Image` | `path` |
 | `UrlCard` | `url`, `title` (null), `description` (null), `image?`, `icon?`, `embed?` |
 | `PdfCard` | `path`, `size_bytes` |
@@ -123,8 +127,8 @@ An item:
 | `Audio` | `path`, `title?`, `transcript?` (the on-device speech-to-text of a voice recording, when it has one) |
 | `Video` | `source`, `remote` (bool), `size_bytes`, `poster?`, `duration?` |
 | `Model3D` | `path`, `size_bytes` (a `.glb`, `.obj`, `.fbx`, `.stl`, `.usdz` or `.dae` file; drag on the model rotates it, the wheel pans/zooms the board, it turns slowly when idle) |
-| `Stroke` | `points` (`[{x, y}]`), `color`, `width`, `marker` (bool), `pressures?`, `pencil?` (true: a pencil stroke, drawn with a graphite texture), `opacity?` (0–1), `gradient?` (a linear gradient across the stroke — angle in degrees, 0 left to right, two or more stops; null or missing means solid in `color`) |
-| `Connector` | `from`, `to` (each `{"Item": id}` or `{"Point": {"x","y"}}`), `color` |
+| `Stroke` | `points` (`[{x, y}]`), `color`, `width`, `marker` (bool), `pressures?`, `pencil?` (true: a pencil stroke, drawn with a graphite texture), `opacity?` (0–1), `gradient?` (a linear gradient across the stroke — angle in degrees, 0 left to right, two or more stops; null or missing means solid in `color`), `texture?` (a registered brush texture id; missing, or a texture no plugin has registered, renders plain) |
+| `Connector` | `from`, `to` (each `{"Item": id}` or `{"Point": {"x","y"}}`), `color`, `width?` (the line's width; missing means 2) |
 | `Plugin` | `plugin`, `kind`, `data` (any JSON) |
 
 Media `path` / `source` values are absolute paths to files in the
@@ -149,7 +153,17 @@ does not know.
   write is a corrupted board.
 - Keep `next_id` ahead of every item id. Keep every id unique.
 - A writer that changes a board the app has open does not need
-  to tell the app: the app watches the file and reloads it.
+  to tell the app: the app watches the file and reloads it —
+  automatically when the board is clean, through the dialog
+  above when the app holds unsaved edits.
+- The app's own save is refused when the file changed on disk
+  since the app last read or wrote it, instead of overwriting
+  the outside edit. The refused edits are preserved in the
+  recovery journal (see `electron/recovery.ts`, restorable from
+  Versions), and the app shows the dialog above.
+- A `board.json` over 50 MB is refused on load: the app opens a
+  welcome board instead, the live-follow reload above never fires
+  for it, and a later save never overwrites it.
 - Backups are the app's hourly copies of `board.json` in
   `backups/` (newest 10 kept). A backup is also made before a
   reset or a restore, so either can be undone. A writer should
