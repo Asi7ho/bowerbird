@@ -118,7 +118,7 @@ An item:
 | Kind | Fields |
 | --- | --- |
 | `Text` | `text`, `bold`, `size`, `color`, `bg?` |
-| `Shape` | `shape` (`rect`, `ellipse`, `triangle`, `diamond`, `hexagon`, `star`, `arrow`), `fill`, `outline?` (true: stroked edge, no fill) |
+| `Shape` | `shape` (`rect`, `ellipse`, `triangle`, `diamond`, `hexagon`, `star`, `arrow`), `fill`, `outline?` (true: stroked edge, no fill), `width?` (the outline's width; missing means 4) |
 | `Image` | `path` |
 | `UrlCard` | `url`, `title` (null), `description` (null), `image?`, `icon?`, `embed?` |
 | `PdfCard` | `path`, `size_bytes` |
@@ -127,8 +127,8 @@ An item:
 | `Audio` | `path`, `title?`, `transcript?` (the on-device speech-to-text of a voice recording, when it has one) |
 | `Video` | `source`, `remote` (bool), `size_bytes`, `poster?`, `duration?` |
 | `Model3D` | `path`, `size_bytes` (a `.glb`, `.obj`, `.fbx`, `.stl`, `.usdz` or `.dae` file; drag on the model rotates it, the wheel pans/zooms the board, it turns slowly when idle) |
-| `Stroke` | `points` (`[{x, y}]`), `color`, `width`, `marker` (bool), `pressures?`, `pencil?` (true: a pencil stroke, drawn with a graphite texture), `opacity?` (0–1), `gradient?` (a linear gradient across the stroke — angle in degrees, 0 left to right, two or more stops; null or missing means solid in `color`) |
-| `Connector` | `from`, `to` (each `{"Item": id}` or `{"Point": {"x","y"}}`), `color` |
+| `Stroke` | `points` (`[{x, y}]`), `color`, `width`, `marker` (bool), `pressures?`, `pencil?` (true: a pencil stroke, drawn with a graphite texture), `opacity?` (0–1), `gradient?` (a linear gradient across the stroke — angle in degrees, 0 left to right, two or more stops; null or missing means solid in `color`), `texture?` (a registered brush texture id; missing, or a texture no plugin has registered, renders plain) |
+| `Connector` | `from`, `to` (each `{"Item": id}` or `{"Point": {"x","y"}}`), `color`, `width?` (the line's width; missing means 2) |
 | `Plugin` | `plugin`, `kind`, `data` (any JSON) |
 
 Media `path` / `source` values are absolute paths to files in the
