@@ -42,6 +42,10 @@ export interface ExportDeps {
   currentBoardName: () => string | null;
   displayName: (dir: string) => string;
   sanitise: (name: string) => string;
+  // Import caps, for tests: the defaults below apply when
+  // these are absent.
+  maxImportEntryBytes?: number;
+  maxImportTotalBytes?: number;
 }
 
 export interface ExportResult {
@@ -185,6 +189,72 @@ function addDirToZip(zip: JSZip, src: string, prefix: string): void {
 // written to disk one entry at a time).
 export const MAX_IMPORT_ZIP_BYTES = 2 * 1024 * 1024 * 1024;
 
+// A ZIP entry decompresses on read, so its compressed size
+// says nothing about the memory it needs: a few kilobytes
+// of zeros inflate to gigabytes (a zip bomb). Entries are
+// therefore streamed, never materialised unchecked, with a
+// per-entry cap and a running total for the whole import.
+// A board asset is at most 50 MB (the embed cap), so 1 GB
+// per entry and 4 GB total are far above any real export.
+export const MAX_IMPORT_ENTRY_BYTES = 1 * 1024 * 1024 * 1024;
+export const MAX_IMPORT_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;
+// Board and manifest JSON are parsed, so they get the
+// tighter caps their readers already enforce.
+export const MAX_IMPORT_BOARD_JSON_BYTES = 50 * 1024 * 1024;
+export const MAX_IMPORT_MANIFEST_BYTES = 1024 * 1024;
+export const MAX_IMPORT_STATE_BYTES = 10 * 1024 * 1024;
+
+// A running budget shared by one import: every entry read
+// draws from it, so many medium entries cannot add up to
+// a bomb either.
+export interface ImportBudget { remaining: number; }
+export function newImportBudget(totalBytes: number = MAX_IMPORT_TOTAL_BYTES): ImportBudget {
+  return { remaining: totalBytes };
+}
+
+// Read one ZIP entry as a buffer, streaming it so a
+// decompression bomb aborts instead of landing in memory:
+// past the per-entry cap, or past the import's remaining
+// budget, the stream is destroyed and the import refused.
+// JSZip's nodeStream is not async-iterable, so this reads
+// it with data/end/error events; the abort lands as soon
+// as a chunk crosses the cap, before the rest is inflated.
+export const IMPORT_TOO_LARGE_MESSAGE = "that export contains a file too large to import";
+export function readZipEntryCapped(
+  entry: JSZip.JSZipObject,
+  maxEntryBytes: number,
+  budget: ImportBudget,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const stream = entry.nodeStream() as unknown as NodeJS.ReadableStream & { destroy(): void };
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    const fail = (err: Error): void => {
+      if (done) return;
+      done = true;
+      try { stream.destroy(); } catch { /* already torn down */ }
+      reject(err);
+    };
+    stream.on("data", (chunk: Buffer) => {
+      if (done) return;
+      size += chunk.length;
+      budget.remaining -= chunk.length;
+      if (size > maxEntryBytes || budget.remaining < 0) {
+        fail(new Error(IMPORT_TOO_LARGE_MESSAGE));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on("end", () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks, size));
+    });
+    stream.on("error", (err: Error) => fail(err));
+  });
+}
+
 export function createExport(deps: ExportDeps): {
   buildFullExportZip: () => Promise<Buffer>;
   importExport: (sourcePath: string) => Promise<ExportResult>;
@@ -306,7 +376,7 @@ export function createExport(deps: ExportDeps): {
   // current at export time, resolved to this machine, ready
   // to load; the board.json files on disk keep their relative
   // paths, so the folders stay portable.
-  async function importFullExport(zip: JSZip): Promise<ExportResult> {
+  async function importFullExport(zip: JSZip, budget: ImportBudget, maxEntryBytes: number): Promise<ExportResult> {
     const base = deps.baseDir();
     const boardsRoot = path.join(base, "boards");
     const pluginsRoot = path.join(base, "plugins");
@@ -315,8 +385,13 @@ export function createExport(deps: ExportDeps): {
     const manifestFile = zip.file("bowerbird-export.json");
     if (manifestFile) {
       try {
-        manifest = JSON.parse(await manifestFile.async("string")) as { currentBoard?: string | null };
-      } catch { /* a missing manifest still imports the boards */ }
+        manifest = JSON.parse((await readZipEntryCapped(manifestFile, MAX_IMPORT_MANIFEST_BYTES, budget)).toString("utf8")) as { currentBoard?: string | null };
+      } catch (err) {
+        // An over-cap manifest is a bomb, not a missing
+        // file: refuse the import. A malformed one still
+        // imports the boards.
+        if (err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE) throw err;
+      }
     }
     let current: ExportResult | null = null;
     // The dest folder is computed once per board, not once
@@ -347,9 +422,13 @@ export function createExport(deps: ExportDeps): {
         installedBoards.set(boardName, dest);
       }
       fs.mkdirSync(path.dirname(joinInside(dest, rel)), { recursive: true });
-      fs.writeFileSync(joinInside(dest, rel), await entry.async("nodebuffer"));
+      // board.json is parsed, so it gets its own 50 MB cap
+      // rather than the per-entry one.
+      const cap = rel === "board.json" ? MAX_IMPORT_BOARD_JSON_BYTES : maxEntryBytes;
+      const data = await readZipEntryCapped(entry, cap, budget);
+      fs.writeFileSync(joinInside(dest, rel), data);
       if (rel === "board.json") {
-        const boardJson = await entry.async("string");
+        const boardJson = data.toString("utf8");
         const out = { json: resolveBoardAssetPaths(boardJson, dest), board_path: path.join(dest, "board.json"), board_dir: dest };
         const wanted = manifest.currentBoard ?? null;
         if ((wanted === null && isMain) || (wanted !== null && boardName === deps.sanitise(wanted))) {
@@ -383,7 +462,7 @@ export function createExport(deps: ExportDeps): {
       if (existingPlugins.has(id)) continue;
       const dest = path.join(pluginsRoot, id);
       fs.mkdirSync(path.dirname(joinInside(dest, rel)), { recursive: true });
-      fs.writeFileSync(joinInside(dest, rel), await entry.async("nodebuffer"));
+      fs.writeFileSync(joinInside(dest, rel), await readZipEntryCapped(entry, maxEntryBytes, budget));
     }
     // App state files, restored as they were. Secure storage
     // is never restored, even from an older export that
@@ -394,8 +473,13 @@ export function createExport(deps: ExportDeps): {
       if (!file) continue;
       try {
         fs.mkdirSync(deps.userDataDir(), { recursive: true });
-        fs.writeFileSync(path.join(deps.userDataDir(), stateName), await file.async("nodebuffer"));
-      } catch { /* a state file that cannot be written is skipped */ }
+        fs.writeFileSync(path.join(deps.userDataDir(), stateName), await readZipEntryCapped(file, MAX_IMPORT_STATE_BYTES, budget));
+      } catch (err) {
+        // An over-cap state file is a bomb, not an unwritable
+        // file: refuse the import instead of skipping it.
+        if (err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE) throw err;
+        /* a state file that cannot be written is skipped */
+      }
     }
     if (!current) throw new Error("that export has no board to open");
     return current;
@@ -406,37 +490,69 @@ export function createExport(deps: ExportDeps): {
   // The board gets its own folder under the boards directory,
   // named after its display name, with -1, -2 appended when
   // that name is taken.
-  async function importSingleBoard(zip: JSZip | null, folder: string | null): Promise<ExportResult> {
+  async function importSingleBoard(zip: JSZip | null, folder: string | null, budget: ImportBudget, maxEntryBytes: number): Promise<ExportResult> {
     const boardsRoot = path.join(deps.baseDir(), "boards");
     let displayName = "";
     let boardJson = "";
-    const files: Array<{ name: string; data: Buffer }> = [];
+    // Assets are written to disk one at a time, as they are
+    // read — never accumulated in memory. The writer runs
+    // only after board.json parses and the dest folder
+    // exists, so a refused import writes nothing.
+    let writeAssets: ((dest: string) => Promise<void>) | null = null;
     if (folder !== null) {
       const jsonFile = path.join(folder, "board.json");
       if (!fs.existsSync(jsonFile)) throw new Error("that folder is not a board export (no board.json)");
+      // Stat first: a folder board.json is read straight
+      // off disk, so it needs the same cap as the ZIP entry.
+      if (fs.statSync(jsonFile).size > MAX_IMPORT_BOARD_JSON_BYTES) throw new Error(IMPORT_TOO_LARGE_MESSAGE);
       boardJson = fs.readFileSync(jsonFile, "utf8");
+      const nameFile = path.join(folder, "display-name.txt");
       try {
-        displayName = fs.readFileSync(path.join(folder, "display-name.txt"), "utf8").trim();
-      } catch {
+        if (fs.existsSync(nameFile) && fs.statSync(nameFile).size > MAX_IMPORT_MANIFEST_BYTES) throw new Error(IMPORT_TOO_LARGE_MESSAGE);
+        displayName = fs.readFileSync(nameFile, "utf8").trim();
+      } catch (err) {
+        if (err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE) throw err;
         displayName = path.basename(folder);
       }
       const assets = path.join(folder, "assets");
-      if (fs.existsSync(assets)) {
+      writeAssets = async (dest: string) => {
+        if (!fs.existsSync(assets)) return;
+        const outDir = path.join(dest, "assets");
         for (const entry of fs.readdirSync(assets, { withFileTypes: true })) {
           if (!entry.isFile()) continue;
-          files.push({ name: entry.name, data: fs.readFileSync(path.join(assets, entry.name)) });
+          const src = path.join(assets, entry.name);
+          // Stat first, like the folder import: each asset
+          // draws from the same per-entry cap and budget.
+          let size: number;
+          try {
+            size = fs.statSync(src).size;
+          } catch {
+            continue;
+          }
+          if (size > maxEntryBytes || budget.remaining - size < 0) {
+            throw new Error(IMPORT_TOO_LARGE_MESSAGE);
+          }
+          budget.remaining -= size;
+          fs.mkdirSync(outDir, { recursive: true });
+          try {
+            fs.writeFileSync(path.join(outDir, deps.sanitise(entry.name)), fs.readFileSync(src));
+          } catch { /* a file that vanishes mid-import is skipped */ }
         }
-      }
+      };
     } else if (zip !== null) {
       const boardFile = zip.file("board.json");
       if (!boardFile) throw new Error("that zip is not a board export (no board.json)");
-      boardJson = await boardFile.async("string");
+      boardJson = (await readZipEntryCapped(boardFile, MAX_IMPORT_BOARD_JSON_BYTES, budget)).toString("utf8");
       const nameFile = zip.file("display-name.txt");
-      displayName = nameFile ? (await nameFile.async("string")).trim() : "board";
-      for (const [name, entry] of Object.entries(zip.files)) {
-        if (!name.startsWith("assets/") || entry.dir) continue;
-        files.push({ name: path.basename(name), data: await entry.async("nodebuffer") });
-      }
+      displayName = nameFile ? (await readZipEntryCapped(nameFile, MAX_IMPORT_MANIFEST_BYTES, budget)).toString("utf8").trim() : "board";
+      writeAssets = async (dest: string) => {
+        const outDir = path.join(dest, "assets");
+        for (const [name, entry] of Object.entries(zip.files)) {
+          if (!name.startsWith("assets/") || entry.dir) continue;
+          fs.mkdirSync(outDir, { recursive: true });
+          fs.writeFileSync(path.join(outDir, deps.sanitise(path.basename(name))), await readZipEntryCapped(entry, maxEntryBytes, budget));
+        }
+      };
     } else {
       throw new Error("nothing to import");
     }
@@ -452,13 +568,7 @@ export function createExport(deps: ExportDeps): {
     fs.mkdirSync(dest, { recursive: true });
     fs.writeFileSync(path.join(dest, "board.json"), boardJson);
     fs.writeFileSync(path.join(dest, "display-name.txt"), displayName || path.basename(dest));
-    if (files.length > 0) {
-      const assets = path.join(dest, "assets");
-      fs.mkdirSync(assets, { recursive: true });
-      for (const f of files) {
-        fs.writeFileSync(path.join(assets, deps.sanitise(f.name)), f.data);
-      }
-    }
+    if (writeAssets) await writeAssets(dest);
     const boardPath = path.join(dest, "board.json");
     return { json: resolveBoardAssetPaths(boardJson, dest), board_path: boardPath, board_dir: dest };
   }
@@ -469,6 +579,11 @@ export function createExport(deps: ExportDeps): {
   // else with a board.json at the root is a single-board
   // export.
   async function importExport(sourcePath: string): Promise<ExportResult> {
+    // One budget for the whole import: every entry read
+    // draws from it, so a bomb of many medium entries is
+    // refused just like one huge entry.
+    const budget = newImportBudget(deps.maxImportTotalBytes ?? MAX_IMPORT_TOTAL_BYTES);
+    const maxEntryBytes = deps.maxImportEntryBytes ?? MAX_IMPORT_ENTRY_BYTES;
     const stat = fs.statSync(sourcePath);
     if (stat.isDirectory()) {
       const manifest = path.join(sourcePath, "bowerbird-export.json");
@@ -488,21 +603,41 @@ export function createExport(deps: ExportDeps): {
             const s = path.join(dir, entry.name);
             const dest = `${prefix}${entry.name}`;
             if (entry.isDirectory()) addDir(s, `${dest}/`);
-            else if (entry.isFile()) zip.file(dest, fs.readFileSync(s));
+            else if (entry.isFile()) {
+              // Stat first, like the ZIP entries: a folder
+              // import must not read an absurd file whole
+              // into the in-memory ZIP. Each file draws from
+              // the same per-entry cap and import budget as
+              // the ZIP path, so a folder of huge files is
+              // refused just like a bomb ZIP.
+              let size: number;
+              try {
+                size = fs.statSync(s).size;
+              } catch {
+                continue;
+              }
+              if (size > maxEntryBytes || budget.remaining - size < 0) {
+                throw new Error(IMPORT_TOO_LARGE_MESSAGE);
+              }
+              budget.remaining -= size;
+              try {
+                zip.file(dest, fs.readFileSync(s));
+              } catch { /* a file that vanishes mid-export is skipped */ }
+            }
           }
         };
         addDir(sourcePath, "");
-        return importFullExport(zip);
+        return importFullExport(zip, budget, maxEntryBytes);
       }
-      return importSingleBoard(null, sourcePath);
+      return importSingleBoard(null, sourcePath, budget, maxEntryBytes);
     }
     if (path.extname(sourcePath).toLowerCase() !== ".zip") throw new Error("pick a .zip export, or the folder it unzips to");
     if (stat.size > MAX_IMPORT_ZIP_BYTES) throw new Error("that export is too large to import (over 2 GB)");
     const zip = await JSZip.loadAsync(fs.readFileSync(sourcePath));
     if (zip.file("bowerbird-export.json") || Object.keys(zip.files).some((n) => n.startsWith("boards/"))) {
-      return importFullExport(zip);
+      return importFullExport(zip, budget, maxEntryBytes);
     }
-    return importSingleBoard(zip, null);
+    return importSingleBoard(zip, null, budget, maxEntryBytes);
   }
 
   return { buildFullExportZip, importExport };

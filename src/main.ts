@@ -280,9 +280,26 @@ async function handleExternalBoardChange(reason: "external" | "refused"): Promis
       await reloadFromDisk(reason);
     },
     onKeepMine: async () => {
-      await api.resolveExternalChange();
-      externalChangeOpen = false;
-      C.undoStore.setSaveBlocked(false);
+      // The resolve can throw (no offer outstanding) or
+      // return false (the disk board could not be read):
+      // either way the dialog must close and saves must
+      // unblock, or the user is stranded with a dead board.
+      // A failed keep is only a graceful failure, not a
+      // success: the next save refuses again rather than
+      // overwriting a board we could not read.
+      let kept = false;
+      try {
+        kept = await api.resolveExternalChange();
+      } catch {
+        kept = false;
+      } finally {
+        externalChangeOpen = false;
+        C.undoStore.setSaveBlocked(false);
+      }
+      if (!kept) {
+        toast("Couldn't keep your changes — the board on disk couldn't be read");
+        return;
+      }
       // The dialog opening focused its button, which
       // blurred an in-progress note edit: the blur
       // committed the text into the board while saves
