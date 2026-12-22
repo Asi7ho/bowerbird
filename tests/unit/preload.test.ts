@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(async () => undefined),
+  invoke: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
   send: vi.fn(),
   sendSync: vi.fn(() => true),
   on: vi.fn(),
@@ -115,8 +115,8 @@ describe("preload bridge", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:ai-set-key", "sk-xxx");
     await bridge.listPlugins();
     expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:list-plugins");
-    await bridge.setPluginEnabled("colours", false);
-    expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:set-plugin-enabled", "colours", false);
+    await bridge.setPluginEnabled("colours", false, "tok");
+    expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:set-plugin-enabled", "colours", false, "tok");
     await bridge.pluginStorageGet("ai", "chats");
     expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:plugin-storage-get", "ai", "chats");
     await bridge.secureStorageSet("ai", "key", "sk-xxx");
@@ -169,6 +169,7 @@ describe("preload bridge", () => {
       ["windowState", [], "bowerbird:window-state", "invoke"],
       ["readPluginFile", ["colours", "main.js"], "bowerbird:read-plugin-file", "invoke"],
       ["getPluginEnabled", [], "bowerbird:get-plugin-enabled", "invoke"],
+      ["claimPluginGateToken", [], "bowerbird:claim-plugin-gate-token", "invoke"],
       ["installPlugin", [{}], "bowerbird:install-plugin", "invoke"],
       ["pluginStorageSet", ["ai", "k", 1], "bowerbird:plugin-storage-set", "invoke"],
       ["pluginStorageDelete", ["ai", "k"], "bowerbird:plugin-storage-delete", "invoke"],
@@ -191,6 +192,18 @@ describe("preload bridge", () => {
         expect(mocks.sendSync).toHaveBeenCalledWith(channel, ...args);
       }
     }
+  });
+
+  it("claims the plugin gate token once per page", async () => {
+    // The host claims first, before any plugin activates; a
+    // later claim — from a plugin, or a second host init —
+    // gets null without another IPC call.
+    mocks.invoke.mockResolvedValueOnce("tok-123");
+    await expect(bridge.claimPluginGateToken()).resolves.toBe("tok-123");
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith("bowerbird:claim-plugin-gate-token");
+    await expect(bridge.claimPluginGateToken()).resolves.toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
   });
 
   it("builds app-file URLs with a literal localhost host, case preserved", () => {

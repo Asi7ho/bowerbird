@@ -2,6 +2,13 @@
 // The renderer runs with context isolation on and no Node access.
 import { contextBridge, ipcRenderer } from "electron";
 
+// The host gate token (see electron/main.ts): the host claims
+// it once, at startup, before any plugin activates, and holds
+// it where plugin code cannot reach it. Only the first claim
+// in this page goes through — the host is always first, so a
+// plugin claiming later gets null.
+let pluginGateTokenClaimed = false;
+
 contextBridge.exposeInMainWorld("bowerbird", {
   platform: process.platform,
   loadBoard: () => ipcRenderer.invoke("bowerbird:load-board"),
@@ -85,7 +92,12 @@ contextBridge.exposeInMainWorld("bowerbird", {
   listPlugins: () => ipcRenderer.invoke("bowerbird:list-plugins"),
   readPluginFile: (pluginId: string, relativePath: string) => ipcRenderer.invoke("bowerbird:read-plugin-file", pluginId, relativePath),
   getPluginEnabled: () => ipcRenderer.invoke("bowerbird:get-plugin-enabled"),
-  setPluginEnabled: (pluginId: string, enabled: boolean) => ipcRenderer.invoke("bowerbird:set-plugin-enabled", pluginId, enabled),
+  claimPluginGateToken: async () => {
+    if (pluginGateTokenClaimed) return null;
+    pluginGateTokenClaimed = true;
+    return ipcRenderer.invoke("bowerbird:claim-plugin-gate-token");
+  },
+  setPluginEnabled: (pluginId: string, enabled: boolean, token?: string | null) => ipcRenderer.invoke("bowerbird:set-plugin-enabled", pluginId, enabled, token),
   installPlugin: (plugin: unknown) => ipcRenderer.invoke("bowerbird:install-plugin", plugin),
   pluginStorageGet: (pluginId: string, key: string) => ipcRenderer.invoke("bowerbird:plugin-storage-get", pluginId, key),
   pluginStorageSet: (pluginId: string, key: string, value: unknown) => ipcRenderer.invoke("bowerbird:plugin-storage-set", pluginId, key, value),

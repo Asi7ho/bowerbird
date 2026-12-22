@@ -57,6 +57,7 @@ describe("setPluginEnabled concurrency", () => {
       getAppSettings: async () => ({}),
       getPluginEnabled: async () => ({}),
       listPlugins: async () => [],
+      claimPluginGateToken: async () => "test-token",
       setPluginEnabled: setEnabled,
     } as unknown as PluginBridge;
     host = { render: vi.fn(), toast: vi.fn() } as unknown as PluginHost;
