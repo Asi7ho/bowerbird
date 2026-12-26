@@ -4703,7 +4703,7 @@ async function main() {
 
     await check("Brush Library draws with a textured brush", async () => {
       // Bundled, opt-in: enable it, then reload so it activates.
-      assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("brushes", true)), true);
+      await setPluginViaSettings(page, "brushes", true);
       await page.reload();
       await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       // First run seeds eight brushes, one per texture.
@@ -4898,7 +4898,7 @@ async function main() {
       const stroke = strokes().find((it) => it.kind.Stroke.texture === "graphite");
       assert.ok(stroke);
       try {
-        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("brushes", false)), false);
+        await setPluginViaSettings(page, "brushes", false);
         await page.reload();
         await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
         assert.equal(await page.locator('.plugin-tab[aria-label="Brush Library"]').count(), 0);
@@ -4927,7 +4927,7 @@ async function main() {
       } finally {
         // Re-enable even when an assertion above failed, or
         // every later brush check times out on the missing tab.
-        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("brushes", true)), true);
+        await setPluginViaSettings(page, "brushes", true);
         await page.reload();
         await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       }
@@ -5118,7 +5118,7 @@ async function main() {
 
     await check("with the Brush Library off, the toolbar size still drives the core tools", async () => {
       try {
-        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("brushes", false)), false);
+        await setPluginViaSettings(page, "brushes", false);
         await page.reload();
         await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
         assert.equal(await page.locator('.plugin-tab[aria-label="Brush Library"]').count(), 0);
@@ -5147,7 +5147,7 @@ async function main() {
       } finally {
         // Re-enable even when an assertion above failed, or
         // every later brush check times out on the missing tab.
-        assert.equal(await page.evaluate(() => window.bowerbird.setPluginEnabled("brushes", true)), true);
+        await setPluginViaSettings(page, "brushes", true);
         await page.reload();
         await page.waitForSelector("#board", { timeout: READY_TIMEOUT_MS });
       }
