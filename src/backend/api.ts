@@ -9,7 +9,7 @@ interface BowerbirdAPI {
   // Every save names the board folder it was taken from,
   // so a save dispatched before a board switch lands in
   // that board's file, not the board open when it lands.
-  saveBoard(json: string, boardDir: string): Promise<boolean>;
+  saveBoard(json: string, boardDir: string): Promise<boolean | "too-large">;
   saveBoardSync(json: string, boardDir: string): boolean;
   // Called when board.json changed on disk to content the app did
   // not write (an agent or a script): the renderer reloads it.
